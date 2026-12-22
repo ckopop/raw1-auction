@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Award, CheckCircle2, CreditCard, Flame, Gavel, Heart, LogIn, Plus } from 'lucide-react';
+import {
+  Award,
+  CheckCircle2,
+  CreditCard,
+  DollarSign,
+  Flame,
+  Gavel,
+  Heart,
+  LogIn,
+  Plus,
+  Truck,
+} from 'lucide-react';
 import type { Lot, OrderRecord, UserAccount } from '../types';
 import { formatCurrency } from '../utils/format';
 import { LotCard } from './LotCard';
@@ -14,6 +25,7 @@ interface CollectorDashboardProps {
   onToggleWatch: (lotId: string) => void;
   onOpenConsign: () => void;
   onOpenCheckout: (lot: Lot) => void;
+  onOpenOrderTracking: (order: OrderRecord) => void;
   onOpenCertificate: (lot: Lot) => void;
   onOpenAuth: (tab?: 'login' | 'register', reason?: string) => void;
   onBrowseCatalogue: () => void;
@@ -29,11 +41,13 @@ export function CollectorDashboard({
   onToggleWatch,
   onOpenConsign,
   onOpenCheckout,
+  onOpenOrderTracking,
   onOpenCertificate,
   onOpenAuth,
   onBrowseCatalogue,
 }: CollectorDashboardProps) {
   const [subTab, setSubTab] = useState<'bidding' | 'won' | 'consigned'>('bidding');
+  const [sellerStatusFilter, setSellerStatusFilter] = useState<'all' | 'live' | 'sold' | 'unsold'>('all');
 
   if (!user) {
     return (
@@ -41,7 +55,7 @@ export function CollectorDashboard({
         <LogIn size={36} color="var(--lime)" style={{ margin: '0 auto 14px' }} />
         <h3>SIGN IN TO ACCESS {mode === 'watchlist' ? 'SAVED HEAT' : 'MY STASH'}</h3>
         <p style={{ maxWidth: 460, margin: '0 auto 22px', fontWeight: 600 }}>
-          Create your RAW1 account to claim a unique bidder tag, track bids, pay via Paystack, and download verified 1/1 COAs.
+          Create your Oction account to claim a unique bidder tag, track bids & Hub deliveries, pay via Paystack, and see seller earnings after 10% commission.
         </p>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="btn-primary" onClick={() => onOpenAuth('login')}>
@@ -101,7 +115,23 @@ export function CollectorDashboard({
   const wonLots = lots.filter(
     (l) => l.status === 'sold' && l.leadingBidderId === user.id
   );
-  const consignedLots = lots.filter((l) => l.consignorId === user.id);
+  const allConsignedLots = lots.filter((l) => l.consignorId === user.id);
+  const consignedLots =
+    sellerStatusFilter === 'all'
+      ? allConsignedLots
+      : allConsignedLots.filter((l) => l.status === sellerStatusFilter);
+
+  // Seller earnings calculation (after 10% Oction commission)
+  const sellerOrders = orders.filter((o) => o.sellerId === user.id && o.status === 'paid');
+  const sellerReleasedNet = sellerOrders
+    .filter((o) => o.payoutStatus === 'released')
+    .reduce((sum, o) => sum + o.sellerPayoutUsd, 0);
+  const sellerHeldNet = sellerOrders
+    .filter((o) => o.payoutStatus !== 'released')
+    .reduce((sum, o) => sum + o.sellerPayoutUsd, 0);
+  const sellerPotentialNet = allConsignedLots
+    .filter((l) => l.status === 'live')
+    .reduce((sum, l) => sum + Math.round(l.currentBid * 0.9), 0);
 
   const visibleLots =
     subTab === 'bidding' ? activeBidding : subTab === 'won' ? wonLots : consignedLots;
@@ -126,13 +156,13 @@ export function CollectorDashboard({
             {user.name}
           </h2>
           <p className="section-sub">
-            {activeBidding.length} ACTIVE BIDS // {wonLots.length} COPPED // {consignedLots.length} DROPPED
+            {activeBidding.length} ACTIVE BIDS // {wonLots.length} COPPED // {allConsignedLots.length} SELLER LISTINGS
           </p>
         </div>
 
         <button type="button" className="btn-bronze" onClick={onOpenConsign}>
           <Plus size={15} />
-          <span>Drop Another Piece</span>
+          <span>Sell Unique Piece</span>
         </button>
       </div>
 
@@ -151,7 +181,7 @@ export function CollectorDashboard({
           onClick={() => setSubTab('won')}
         >
           <Award size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
-          Copped & Checkout ({wonLots.length})
+          Copped & Order Tracking ({wonLots.length})
         </button>
         <button
           type="button"
@@ -159,9 +189,47 @@ export function CollectorDashboard({
           onClick={() => setSubTab('consigned')}
         >
           <Flame size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
-          My Drops ({consignedLots.length})
+          Seller Listings & Earnings ({allConsignedLots.length})
         </button>
       </div>
+
+      {/* Seller Earnings Summary & Active/Sold/Unsold Filter */}
+      {subTab === 'consigned' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 22 }}>
+          <div className="hero-metrics">
+            <div>
+              <div className="metric-label">Released Payouts (90% Net)</div>
+              <div className="metric-value" style={{ color: 'var(--lime)' }}>
+                {formatCurrency(sellerReleasedNet)}
+              </div>
+              <div className="metric-sub">After 10% Oction commission</div>
+            </div>
+            <div>
+              <div className="metric-label">Pending Hub Delivery Payout</div>
+              <div className="metric-value">{formatCurrency(sellerHeldNet)}</div>
+              <div className="metric-sub">Releases when buyer receives piece</div>
+            </div>
+            <div>
+              <div className="metric-label">Est. Live Earnings (90% Net)</div>
+              <div className="metric-value">{formatCurrency(sellerPotentialNet)}</div>
+              <div className="metric-sub">Based on current active high bids</div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {(['all', 'live', 'sold', 'unsold'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                className={`chip ${sellerStatusFilter === st ? 'active' : ''}`}
+                onClick={() => setSellerStatusFilter(st)}
+              >
+                {st === 'all' ? 'All Listings' : st === 'live' ? 'Active' : st === 'sold' ? 'Sold' : 'Unsold'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {visibleLots.length === 0 ? (
         <div className="empty-card">
@@ -170,19 +238,19 @@ export function CollectorDashboard({
               ? 'NO ACTIVE BIDS YET'
               : subTab === 'won'
                 ? 'NO PIECES COPPED YET'
-                : 'NO DROPS LISTED YET'}
+                : 'NO MATCHING SELLER LISTINGS'}
           </h3>
           <p style={{ maxWidth: 460, margin: '0 auto 20px', fontWeight: 600 }}>
             {subTab === 'consigned'
-              ? 'Made a 1-of-1 jacket, painted a canvas, tufted a rug, or sculpted something wild? Throw it onto the RAW1 floor.'
-              : 'Jump into any live drop room to place a bid, activate Auto-Bid proxy defense, or hit Insta-Cop.'}
+              ? 'List any 1-of-1 garment, artwork, or rare object on Oction. Keep 90% of the hammer price while Oction handles inspection & buyer delivery.'
+              : 'Jump into any live drop room to place a bid or Insta-Cop.'}
           </p>
           <button
             type="button"
             className="btn-primary"
             onClick={subTab === 'consigned' ? onOpenConsign : onBrowseCatalogue}
           >
-            {subTab === 'consigned' ? 'Drop a Piece' : 'Explore Live Floor'}
+            {subTab === 'consigned' ? 'Sell Unique Piece' : 'Explore Live Floor'}
           </button>
         </div>
       ) : (
@@ -190,8 +258,11 @@ export function CollectorDashboard({
           {visibleLots.map((lot) => {
             const matchingOrder = orders.find((o) => o.lotId === lot.id);
             const isPaid = lot.paymentStatus === 'paid' || matchingOrder?.status === 'paid';
+            const netSellerEst = Math.round(lot.currentBid * 0.9);
+            const commEst = lot.currentBid - netSellerEst;
+
             return (
-              <div key={lot.id} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div key={lot.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <LotCard
                   lot={lot}
                   now={now}
@@ -199,6 +270,7 @@ export function CollectorDashboard({
                   onOpen={onOpenLot}
                   onToggleWatch={onToggleWatch}
                 />
+
                 {subTab === 'won' && (
                   <>
                     {!isPaid ? (
@@ -219,10 +291,21 @@ export function CollectorDashboard({
                         >
                           <CheckCircle2 size={13} />
                           <span>
-                            PAID VIA {(matchingOrder?.provider || lot.paymentProvider || 'PAYSTACK').toUpperCase()} ·{' '}
+                            {(matchingOrder?.deliveryStage || 'paid').replace(/_/g, ' ').toUpperCase()} ·{' '}
                             {formatCurrency(matchingOrder?.totalUsd || lot.currentBid)}
                           </span>
                         </div>
+                        {matchingOrder && (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ width: '100%' }}
+                            onClick={() => onOpenOrderTracking(matchingOrder)}
+                          >
+                            <Truck size={15} />
+                            <span>Track Delivery & Support Chat</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-secondary"
@@ -235,6 +318,47 @@ export function CollectorDashboard({
                       </div>
                     )}
                   </>
+                )}
+
+                {subTab === 'consigned' && (
+                  <div
+                    style={{
+                      background: 'var(--surface)',
+                      border: '2px solid var(--border)',
+                      padding: '10px 12px',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 11.5,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <DollarSign size={13} color="var(--lime)" />
+                        Net Earnings (90%):
+                      </span>
+                      <strong style={{ color: 'var(--lime)' }}>{formatCurrency(netSellerEst)}</strong>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                      Hammer {formatCurrency(lot.currentBid)} − 10% Oction fee ({formatCurrency(commEst)})
+                    </div>
+                    {matchingOrder && matchingOrder.status === 'paid' && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ width: '100%', padding: '7px 10px', fontSize: 11.5 }}
+                        onClick={() => onOpenOrderTracking(matchingOrder)}
+                      >
+                        <Truck size={14} />
+                        <span>
+                          {matchingOrder.deliveryStage === 'paid'
+                            ? 'Ship to Oction Hub Now'
+                            : `Delivery: ${matchingOrder.deliveryStage.replace(/_/g, ' ')}`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );

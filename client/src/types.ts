@@ -42,6 +42,7 @@ export interface Lot {
   category: string;
   edition: string;
   imageUrl: string;
+  images?: string[];
   featured: boolean;
   description: string;
   materials: string;
@@ -101,16 +102,35 @@ export interface UserAccount {
   name: string;
   paddle: string;
   city: string;
-  role: 'collector' | 'creator';
+  role: 'collector' | 'creator' | 'admin';
   createdAt: number;
 }
 
 export interface PaymentConfig {
   stripeLive: boolean;
+  stripeEnabled?: boolean;
   paystackLive: boolean;
+  paystackCurrency?: string;
   ngnRate: number;
-  buyerPremiumRate: number;
-  flatShippingUsd: number;
+  commissionRate: number;
+  hubAddress: string;
+}
+
+export type DeliveryStage =
+  | 'pending_payment'
+  | 'paid'
+  | 'seller_shipped_to_hub'
+  | 'hub_inspecting'
+  | 'shipped_to_buyer'
+  | 'delivered';
+
+export interface OrderMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'buyer' | 'seller' | 'admin';
+  text: string;
+  timestamp: number;
 }
 
 export interface ShippingAddress {
@@ -132,20 +152,50 @@ export interface OrderRecord {
   buyerName: string;
   buyerEmail: string;
   buyerPaddle: string;
+  sellerId: string;
+  sellerName: string;
   subtotalUsd: number;
-  buyerFeeUsd: number;
+  commissionUsd: number;
+  sellerPayoutUsd: number;
+  actualShippingUsd: number;
+  handlingFeeUsd: number;
   shippingUsd: number;
+  platformRevenueUsd: number;
   totalUsd: number;
   totalNgn: number;
   ngnRate: number;
   status: 'pending_payment' | 'paid';
+  deliveryStage: DeliveryStage;
+  hubAddress: string;
+  sellerInboundTracking: string | null;
+  buyerOutboundTracking: string | null;
+  carrier: string;
+  payoutStatus: 'held' | 'released';
+  payoutReleasedAt: number | null;
   provider: 'stripe' | 'paystack' | null;
   mode: 'live' | 'sandbox' | null;
   reference: string | null;
   paymentChannel?: string;
   shippingAddress: ShippingAddress | null;
+  messages: OrderMessage[];
   createdAt: number;
   paidAt: number | null;
+}
+
+export interface AdminOverview {
+  stats: {
+    totalGmv: number;
+    platformRevenue: number;
+    pendingPayouts: number;
+    releasedPayouts: number;
+    totalUsers: number;
+    activeLots: number;
+    soldLots: number;
+    unsoldLots: number;
+  };
+  users: UserAccount[];
+  orders: OrderRecord[];
+  lots: Lot[];
 }
 
 export type CollectorProfile = UserAccount;
@@ -158,6 +208,6 @@ export interface ToastNotice {
   lotId?: string;
 }
 
-export type NavView = 'catalogue' | 'collection' | 'watchlist';
+export type NavView = 'catalogue' | 'collection' | 'watchlist' | 'admin';
 export type StatusFilter = 'all' | 'live' | 'ending-soon' | 'buy-now' | 'archive';
 export type SortOption = 'curated' | 'ending-soonest' | 'highest-bid' | 'most-active' | 'newest';

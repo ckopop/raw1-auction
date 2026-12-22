@@ -39,7 +39,7 @@ export function CertificateModal({ lot, onClose }: CertificateModalProps) {
                 textTransform: 'uppercase',
               }}
             >
-              RAW1™ // OFFICIAL NO-COPIES REGISTRY
+              OCTION™ // OFFICIAL NO-COPIES REGISTRY
             </div>
 
             <h2
@@ -55,7 +55,7 @@ export function CertificateModal({ lot, onClose }: CertificateModalProps) {
               1-OF-1 OWNERSHIP CERTIFICATE
             </h2>
             <p style={{ margin: '0 0 22px', fontSize: 13.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
-              Verified original. Never reproduced. Sole physical ownership locked on the RAW1 floor.
+              Verified original. Never reproduced. Sole physical ownership locked via Oction Platform Hub.
             </p>
 
             <div

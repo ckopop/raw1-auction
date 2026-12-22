@@ -1,8 +1,19 @@
 import crypto from 'node:crypto';
 
 const DEFAULT_NGN_RATE = Number(process.env.NGN_EXCHANGE_RATE || 1600);
-const BUYER_PREMIUM_RATE = 0.05; // 5% authentication & 1/1 verification fee
-const FLAT_SHIPPING_USD = 45;
+const COMMISSION_RATE = 0.10; // Oction: 10% commission deducted from final hammer price
+
+export const PLATFORM_HUB_ADDRESS =
+  'Oction Verification & Logistics Hub · Unit 4B, 14 Redchurch St, London E2 7DD / 22 Admiralty Way, Lekki Phase 1, Lagos';
+
+export const DELIVERY_STAGES = [
+  'pending_payment',
+  'paid',
+  'seller_shipped_to_hub',
+  'hub_inspecting',
+  'shipped_to_buyer',
+  'delivered',
+];
 
 export function getPaymentConfig() {
   const stripeEnabled = Boolean(
@@ -14,32 +25,59 @@ export function getPaymentConfig() {
     paystackLive: Boolean(process.env.PAYSTACK_SECRET_KEY),
     paystackCurrency: (process.env.PAYSTACK_CURRENCY || 'NGN').toUpperCase(),
     ngnRate: DEFAULT_NGN_RATE,
-    buyerPremiumRate: BUYER_PREMIUM_RATE,
-    flatShippingUsd: FLAT_SHIPPING_USD,
+    commissionRate: COMMISSION_RATE,
+    hubAddress: PLATFORM_HUB_ADDRESS,
   };
 }
 
+/**
+ * Exact Oction Product Foundation Document (Section 4) Money Flow & Fee Logic:
+ * - finalPrice = auction winning bid
+ * - commission = finalPrice * 0.10 (10% of hammer price)
+ * - sellerPayout = finalPrice - commission (90% of hammer price)
+ * - buyerShipping = actualShippingCost + handlingFee
+ * - buyerTotal = finalPrice + buyerShipping
+ * - platformRevenue = commission + handlingFee
+ *
+ * Tiered shipping/handling matches the foundation spec examples:
+ * - <= $120: $12 shipping + $3 handling ($15)
+ * - <= $450: $18 shipping + $4 handling ($22)
+ * - > $450:  $35 shipping + $8 handling ($43)
+ */
 export function calculateOrderTotals(hammerPriceUsd) {
-  const subtotalUsd = Math.round(Number(hammerPriceUsd));
-  const buyerFeeUsd = Math.round(subtotalUsd * BUYER_PREMIUM_RATE);
-  const shippingUsd = FLAT_SHIPPING_USD;
-  const totalUsd = subtotalUsd + buyerFeeUsd + shippingUsd;
+  const finalPrice = Math.round(Number(hammerPriceUsd));
+  const commissionUsd = Math.round(finalPrice * COMMISSION_RATE);
+  const sellerPayoutUsd = finalPrice - commissionUsd;
+
+  let actualShippingUsd = 35;
+  let handlingFeeUsd = 8;
+  if (finalPrice <= 120) {
+    actualShippingUsd = 12;
+    handlingFeeUsd = 3;
+  } else if (finalPrice <= 450) {
+    actualShippingUsd = 18;
+    handlingFeeUsd = 4;
+  }
+
+  const buyerShippingUsd = actualShippingUsd + handlingFeeUsd;
+  const totalUsd = finalPrice + buyerShippingUsd;
+  const platformRevenueUsd = commissionUsd + handlingFeeUsd;
   const totalNgn = Math.round(totalUsd * DEFAULT_NGN_RATE);
 
   return {
-    subtotalUsd,
-    buyerFeeUsd,
-    shippingUsd,
+    subtotalUsd: finalPrice,
+    commissionUsd,
+    sellerPayoutUsd,
+    actualShippingUsd,
+    handlingFeeUsd,
+    shippingUsd: buyerShippingUsd,
+    platformRevenueUsd,
     totalUsd,
     totalNgn,
     ngnRate: DEFAULT_NGN_RATE,
   };
 }
 
-/**
- * Initiates a Stripe Checkout Session (live via Stripe REST API if STRIPE_SECRET_KEY is set,
- * otherwise returns a sandbox checkout session ready for immediate completion in the UI).
- */
 export async function initStripeCheckout({ order, lot, user, originUrl }) {
   const secretKey = process.env.STRIPE_SECRET_KEY;
 
@@ -47,7 +85,7 @@ export async function initStripeCheckout({ order, lot, user, originUrl }) {
     return {
       mode: 'sandbox',
       provider: 'stripe',
-      reference: `pi_raw1_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      reference: `pi_oct_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
       checkoutUrl: null,
       amountUsd: order.totalUsd,
       currency: 'USD',
@@ -67,19 +105,17 @@ export async function initStripeCheckout({ order, lot, user, originUrl }) {
   );
   params.set('metadata[orderId]', order.id);
   params.set('metadata[lotId]', lot.id);
-  params.set('metadata[certificateId]', lot.certificateId);
   params.set('line_items[0][price_data][currency]', 'usd');
   params.set('line_items[0][price_data][unit_amount]', String(order.subtotalUsd * 100));
   params.set('line_items[0][price_data][product_data][name]', `${lot.lotNumber} · ${lot.title}`);
-  params.set(
-    'line_items[0][price_data][product_data][description]',
-    `1-of-1 Verified Piece (${lot.certificateId})`
-  );
   params.set('line_items[0][quantity]', '1');
 
   params.set('line_items[1][price_data][currency]', 'usd');
-  params.set('line_items[1][price_data][unit_amount]', String((order.buyerFeeUsd + order.shippingUsd) * 100));
-  params.set('line_items[1][price_data][product_data][name]', '1/1 Verification Fee (5%) + Drop Shipping');
+  params.set('line_items[1][price_data][unit_amount]', String(order.shippingUsd * 100));
+  params.set(
+    'line_items[1][price_data][product_data][name]',
+    `Platform Shipping ($${order.actualShippingUsd}) + Handling ($${order.handlingFeeUsd})`
+  );
   params.set('line_items[1][quantity]', '1');
 
   const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
@@ -126,14 +162,10 @@ export async function verifyStripeSession(sessionId) {
   };
 }
 
-/**
- * Initiates a Paystack Transaction (live via Paystack REST API if PAYSTACK_SECRET_KEY is set,
- * otherwise returns a sandbox Paystack payment reference in NGN ready for instant UI completion).
- */
 export async function initPaystackCheckout({ order, lot, user, originUrl }) {
   const secretKey = process.env.PAYSTACK_SECRET_KEY;
   const currency = (process.env.PAYSTACK_CURRENCY || 'NGN').toUpperCase();
-  const reference = `RAW1-PSK-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+  const reference = `OCT-PSK-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
   if (!secretKey) {
     return {
@@ -168,6 +200,8 @@ export async function initPaystackCheckout({ order, lot, user, originUrl }) {
         lotNumber: lot.lotNumber,
         certificateId: lot.certificateId,
         buyerPaddle: user.paddle,
+        sellerPayoutUsd: order.sellerPayoutUsd,
+        commissionUsd: order.commissionUsd,
       },
     }),
   });
@@ -184,7 +218,7 @@ export async function initPaystackCheckout({ order, lot, user, originUrl }) {
     checkoutUrl: data.data.authorization_url,
     amountUsd: order.totalUsd,
     amountNgn: order.totalNgn,
-    currency: 'NGN',
+    currency,
   };
 }
 

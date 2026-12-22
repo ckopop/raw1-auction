@@ -19,7 +19,9 @@ export function ProfileModal({
 }: ProfileModalProps) {
   const [name, setName] = useState(user.name);
   const [city, setCity] = useState(user.city);
-  const [role, setRole] = useState<'collector' | 'creator'>(user.role || 'collector');
+  const [role, setRole] = useState<'collector' | 'creator'>(
+    user.role === 'creator' ? 'creator' : 'collector'
+  );
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +76,7 @@ export function ProfileModal({
                 textTransform: 'uppercase',
               }}
             >
-              Your RAW1 Account
+              Your Oction Account
             </h2>
           </div>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">

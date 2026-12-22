@@ -69,7 +69,11 @@ export function LotRoomModal({
   const [simulating, setSimulating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [feedTab, setFeedTab] = useState<'bids' | 'chat'>('bids');
+
+  const photos = lot.images && lot.images.length > 0 ? lot.images : [lot.imageUrl];
+  const currentPhoto = photos[activePhotoIdx] || lot.imageUrl;
   const [chatText, setChatText] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [floatingPops, setFloatingPops] = useState<{ id: string; emoji: string; left: number }[]>([]);
@@ -226,7 +230,7 @@ export function LotRoomModal({
               onClick={() => setZoomed((z) => !z)}
               title="Click to zoom in"
             >
-              <img src={lot.imageUrl} alt={lot.title} />
+              <img src={currentPhoto} alt={lot.title} />
               <div
                 style={{
                   position: 'absolute',
@@ -248,6 +252,32 @@ export function LotRoomModal({
                 <span>{zoomed ? 'CLICK TO RESET' : 'ZOOM IN'}</span>
               </div>
             </div>
+
+            {photos.length > 1 && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {photos.map((src, idx) => (
+                  <button
+                    key={`${src}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setActivePhotoIdx(idx);
+                      setZoomed(false);
+                    }}
+                    style={{
+                      padding: 0,
+                      border: activePhotoIdx === idx ? '3px solid var(--lime)' : '2px solid var(--border)',
+                      boxShadow: activePhotoIdx === idx ? '3px 3px 0 var(--lime)' : 'none',
+                      width: 62,
+                      height: 78,
+                      overflow: 'hidden',
+                      background: '#141416',
+                    }}
+                  >
+                    <img src={src} alt={`View ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div>
               <h2

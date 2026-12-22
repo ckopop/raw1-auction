@@ -31,6 +31,10 @@ export function sanitizeLotForClient(lot, collectorId = '') {
 
   return {
     ...rest,
+    images:
+      Array.isArray(lot.images) && lot.images.length > 0
+        ? lot.images
+        : [lot.imageUrl],
     bidCount: lot.bids.length,
     minIncrement: getMinIncrement(lot.bids.length > 0 ? lot.currentBid : lot.startingPrice),
     nextMinimumBid: getNextMinimumBid(lot),

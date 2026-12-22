@@ -47,7 +47,7 @@ export function AuthModal({
     setError(null);
     setLoading(true);
     try {
-      const res = await loginAccount({ email: demoEmail, password: 'raw1demo' });
+      const res = await loginAccount({ email: demoEmail, password: 'octiondemo' });
       onAuthenticated(res.user);
       onClose();
     } catch (err) {
@@ -64,7 +64,7 @@ export function AuthModal({
           <div>
             <span className="eyebrow" style={{ background: '#0d0d0d', color: '#c8ff2e' }}>
               <Flame size={12} />
-              <span>RAW1™ MEMBER ACCESS</span>
+              <span>OCTION™ MEMBER ACCESS</span>
             </span>
             <h2
               style={{
@@ -206,19 +206,19 @@ export function AuthModal({
                 type="button"
                 className="btn-secondary"
                 disabled={loading}
-                onClick={() => handleQuickDemoLogin('okeke@raw1.club')}
+                onClick={() => handleQuickDemoLogin('okeke@oction.club')}
                 style={{ fontSize: 11.5 }}
               >
-                <span>Sign in as @okeke.raw (TAG #408)</span>
+                <span>Sign in as @okeke.raw (Admin + #408)</span>
               </button>
               <button
                 type="button"
                 className="btn-secondary"
                 disabled={loading}
-                onClick={() => handleQuickDemoLogin('zara@raw1.club')}
+                onClick={() => handleQuickDemoLogin('zara@oction.club')}
                 style={{ fontSize: 11.5 }}
               >
-                <span>Sign in as @zara.lagos (TAG #719)</span>
+                <span>Sign in as @zara.lagos (Seller + #719)</span>
               </button>
             </div>
           </div>

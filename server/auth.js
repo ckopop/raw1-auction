@@ -145,18 +145,18 @@ export function createSeedUsers() {
   return [
     {
       id: 'collector-you',
-      email: 'okeke@raw1.club',
-      passwordHash: hashPassword('raw1demo'),
+      email: 'okeke@oction.club',
+      passwordHash: hashPassword('octiondemo'),
       name: '@okeke.raw',
       paddle: '#408',
       city: 'East London',
-      role: 'collector',
+      role: 'admin',
       createdAt: now - 7 * 86400 * 1000,
     },
     {
       id: 'collector-alt',
-      email: 'zara@raw1.club',
-      passwordHash: hashPassword('raw1demo'),
+      email: 'zara@oction.club',
+      passwordHash: hashPassword('octiondemo'),
       name: '@zara.lagos',
       paddle: '#719',
       city: 'Lagos',

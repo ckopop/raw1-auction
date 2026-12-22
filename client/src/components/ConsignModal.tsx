@@ -24,8 +24,8 @@ export function ConsignModal({
   onSubmit,
 }: ConsignModalProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string>(PRESET_PLATES[0].url);
+  const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([PRESET_PLATES[0].url]);
   const [selectedPreset, setSelectedPreset] = useState<string>(PRESET_PLATES[0].url);
 
   const [title, setTitle] = useState('');
@@ -36,22 +36,26 @@ export function ConsignModal({
   const [edition, setEdition] = useState('1 OF 1 — NO COPIES');
   const [materials, setMaterials] = useState('');
   const [dimensions, setDimensions] = useState('');
-  const [condition] = useState('DS / Fresh Off Studio Wall');
+  const [condition, setCondition] = useState('DS / Fresh Off Studio Wall');
   const [description, setDescription] = useState('');
   const [provenanceNote, setProvenanceNote] = useState('');
   const [startingPrice, setStartingPrice] = useState('500');
   const [reservePrice, setReservePrice] = useState('');
   const [buyNowPrice, setBuyNowPrice] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState('180');
+  const [durationMinutes, setDurationMinutes] = useState('4320');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const numericStart = Math.max(0, Math.round(Number(startingPrice) || 0));
+  const estCommission = Math.round(numericStart * 0.10);
+  const estNetPayout = numericStart - estCommission;
+
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImageFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    const files = Array.from(e.target.files || []).slice(0, 5);
+    if (files.length === 0) return;
+    setImageFiles(files);
+    setPreviewUrls(files.map((f) => URL.createObjectURL(f)));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -63,8 +67,10 @@ export function ConsignModal({
     }
 
     const fd = new FormData();
-    if (imageFile) {
-      fd.append('image', imageFile);
+    if (imageFiles.length > 0) {
+      for (const f of imageFiles) {
+        fd.append('images', f);
+      }
     } else {
       fd.append('imageUrl', selectedPreset);
     }
@@ -121,18 +127,37 @@ export function ConsignModal({
               ref={fileRef}
               type="file"
               accept="image/*"
+              multiple
               style={{ display: 'none' }}
               onChange={handleFileChange}
             />
             <div className="upload-dropzone" onClick={() => fileRef.current?.click()}>
-              <img src={previewUrl} alt="Piece preview" className="upload-preview" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+                <img src={previewUrls[0]} alt="Piece preview" className="upload-preview" />
+                {previewUrls.length > 1 && (
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {previewUrls.slice(1, 5).map((u, idx) => (
+                      <img
+                        key={idx}
+                        src={u}
+                        alt={`Angle ${idx + 2}`}
+                        style={{ width: 22, height: 22, objectFit: 'cover', border: '1.5px solid var(--border)' }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 800, fontSize: 14, display: 'flex', alignItems: 'center', gap: 7, textTransform: 'uppercase' }}>
                   <Upload size={15} color="#ff3b1f" />
-                  <span>{imageFile ? imageFile.name : 'Upload Photo of Your 1/1 Piece'}</span>
+                  <span>
+                    {imageFiles.length > 0
+                      ? `${imageFiles.length} Photo${imageFiles.length > 1 ? 's' : ''} Selected (Up to 5)`
+                      : 'Upload Multiple Photos of Your 1/1 Piece (Up to 5)'}
+                  </span>
                 </div>
                 <p style={{ margin: '4px 0 10px', fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                  PNG, JPG or WebP up to 10 MB — or click a street artwork template below to test right now.
+                  Select 1–5 angles (PNG, JPG or WebP up to 10 MB) — or click a studio plate below to test right now.
                 </p>
                 <div
                   style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
@@ -142,12 +167,12 @@ export function ConsignModal({
                     <button
                       key={p.url}
                       type="button"
-                      className={`chip ${!imageFile && selectedPreset === p.url ? 'active' : ''}`}
+                      className={`chip ${imageFiles.length === 0 && selectedPreset === p.url ? 'active' : ''}`}
                       style={{ padding: '4px 9px', fontSize: 10.5 }}
                       onClick={() => {
-                        setImageFile(null);
+                        setImageFiles([]);
                         setSelectedPreset(p.url);
-                        setPreviewUrl(p.url);
+                        setPreviewUrls([p.url]);
                       }}
                     >
                       <ImagePlus size={11} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
@@ -256,11 +281,11 @@ export function ConsignModal({
             </div>
 
             <div className="field">
-              <label htmlFor="c-cond">Edition Tag</label>
+              <label htmlFor="c-cond">Condition</label>
               <input
                 id="c-cond"
-                value={edition}
-                onChange={(e) => setEdition(e.target.value)}
+                value={condition}
+                onChange={(e) => setCondition(e.target.value)}
               />
             </div>
           </div>
@@ -302,20 +327,28 @@ export function ConsignModal({
           </div>
 
           <div className="field">
-            <label htmlFor="c-dur">Drop Timer</label>
+            <label htmlFor="c-dur">Auction Duration (Oction Standard: 3, 5, or 7 Days)</label>
             <select
               id="c-dur"
               value={durationMinutes}
               onChange={(e) => setDurationMinutes(e.target.value)}
             >
-              <option value="5">5 Minutes (Flash Drop)</option>
-              <option value="30">30 Minutes</option>
-              <option value="180">3 Hours</option>
-              <option value="720">12 Hours</option>
-              <option value="1440">24 Hours</option>
-              <option value="4320">3 Days</option>
-              <option value="10080">7 Days</option>
+              <option value="4320">3 Days (Standard)</option>
+              <option value="7200">5 Days (Standard)</option>
+              <option value="10080">7 Days (Standard)</option>
+              <option value="5">5 Minutes (Flash Test)</option>
+              <option value="180">3 Hours (Quick Drop)</option>
             </select>
+          </div>
+
+          <div className="banner-notice neutral" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <strong>OCTION 10% COMMISSION · SELLER EARNINGS ESTIMATE</strong>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, marginTop: 3 }}>
+                At ${numericStart.toLocaleString()} hammer − 10% fee (${estCommission.toLocaleString()}) ={' '}
+                <strong>You earn ${estNetPayout.toLocaleString()} (90%)</strong> · Buyer pays shipping + handling
+              </div>
+            </div>
           </div>
 
           {error && <div className="banner-notice live">{error}</div>}

@@ -45,6 +45,8 @@ import { ProfileModal } from './components/ProfileModal';
 import { AuthModal } from './components/AuthModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CertificateModal } from './components/CertificateModal';
+import { OrderTrackingModal } from './components/OrderTrackingModal';
+import { AdminPanel } from './components/AdminPanel';
 
 function loadSavedTheme(): ThemeMode {
   try {
@@ -58,10 +60,12 @@ function loadSavedTheme(): ThemeMode {
 
 const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   stripeLive: false,
+  stripeEnabled: false,
   paystackLive: false,
+  paystackCurrency: 'NGN',
   ngnRate: 1600,
-  buyerPremiumRate: 0.05,
-  flatShippingUsd: 45,
+  commissionRate: 0.10,
+  hubAddress: 'Oction Verification & Logistics Hub · London / Lagos',
 };
 
 export function App() {
@@ -98,6 +102,7 @@ export function App() {
     reason: string | null;
   }>({ open: false, tab: 'login', reason: null });
   const [checkoutLot, setCheckoutLot] = useState<Lot | null>(null);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
   const [certificateLot, setCertificateLot] = useState<Lot | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [now, setNow] = useState(() => Date.now());
@@ -307,9 +312,23 @@ export function App() {
         if (payload.activity) {
           setActivity((prev) => [payload.activity, ...prev].slice(0, 30));
         }
-        if (user && payload.buyerId === user.id) {
+        if (user) {
           refreshOrders(true);
         }
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('order_updated', (evt) => {
+      try {
+        const payload = JSON.parse((evt as MessageEvent).data) as { order: OrderRecord };
+        setOrders((prev) => {
+          const exists = prev.some((o) => o.id === payload.order.id);
+          return exists
+            ? prev.map((o) => (o.id === payload.order.id ? payload.order : o))
+            : [payload.order, ...prev];
+        });
       } catch {
         // ignore
       }
@@ -423,6 +442,11 @@ export function App() {
   const activeLot = useMemo(
     () => (activeLotId ? lots.find((l) => l.id === activeLotId) || null : null),
     [lots, activeLotId]
+  );
+
+  const trackingOrder = useMemo(
+    () => (trackingOrderId ? orders.find((o) => o.id === trackingOrderId) || null : null),
+    [orders, trackingOrderId]
   );
 
   const liveCount = useMemo(() => lots.filter((l) => l.status === 'live').length, [lots]);
@@ -721,9 +745,21 @@ export function App() {
               </div>
             )}
           </>
+        ) : activeView === 'admin' && user?.role === 'admin' ? (
+          <AdminPanel
+            onOpenOrderTracking={(ord) => {
+              setOrders((prev) =>
+                prev.some((o) => o.id === ord.id)
+                  ? prev.map((o) => (o.id === ord.id ? ord : o))
+                  : [ord, ...prev]
+              );
+              setTrackingOrderId(ord.id);
+            }}
+            onCatalogueMutated={refreshCatalogue}
+          />
         ) : (
           <CollectorDashboard
-            mode={activeView}
+            mode={activeView === 'watchlist' ? 'watchlist' : 'collection'}
             lots={lots}
             orders={orders}
             now={now}
@@ -732,6 +768,7 @@ export function App() {
             onToggleWatch={handleToggleWatch}
             onOpenConsign={handleOpenConsignClick}
             onOpenCheckout={(l) => setCheckoutLot(l)}
+            onOpenOrderTracking={(ord) => setTrackingOrderId(ord.id)}
             onOpenCertificate={(l) => setCertificateLot(l)}
             onOpenAuth={openAuthModal}
             onBrowseCatalogue={() => setActiveView('catalogue')}
@@ -812,6 +849,19 @@ export function App() {
           }}
           onOpenCertificate={(l) => setCertificateLot(l)}
           onClose={() => setCheckoutLot(null)}
+        />
+      )}
+
+      {/* Platform-Controlled Order Tracking & Delivery Support Modal */}
+      {trackingOrder && user && (
+        <OrderTrackingModal
+          order={trackingOrder}
+          user={user}
+          now={now}
+          onOrderUpdated={(updated) => {
+            setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+          }}
+          onClose={() => setTrackingOrderId(null)}
         />
       )}
 

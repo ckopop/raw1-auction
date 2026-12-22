@@ -62,9 +62,10 @@ export function CheckoutModal({
   const [error, setError] = useState<string | null>(null);
 
   const subtotalUsd = lot.currentBid;
-  const buyerFeeUsd = Math.round(subtotalUsd * paymentConfig.buyerPremiumRate);
-  const shippingUsd = paymentConfig.flatShippingUsd;
-  const totalUsd = subtotalUsd + buyerFeeUsd + shippingUsd;
+  const actualShippingUsd = subtotalUsd <= 120 ? 12 : subtotalUsd <= 450 ? 18 : 35;
+  const handlingFeeUsd = subtotalUsd <= 120 ? 3 : subtotalUsd <= 450 ? 4 : 8;
+  const shippingUsd = actualShippingUsd + handlingFeeUsd;
+  const totalUsd = subtotalUsd + shippingUsd;
   const totalNgn = Math.round(totalUsd * paymentConfig.ngnRate);
 
   const formatNgn = (amt: number) =>
@@ -189,7 +190,7 @@ export function CheckoutModal({
                 {lot.title}
               </div>
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-                Hammer {formatCurrency(subtotalUsd)} + 5% COA Fee ({formatCurrency(buyerFeeUsd)}) + Drop Ship ({formatCurrency(shippingUsd)})
+                Final Bid {formatCurrency(subtotalUsd)} + Shipping ({formatCurrency(actualShippingUsd)}) + Handling ({formatCurrency(handlingFeeUsd)})
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
@@ -214,7 +215,7 @@ export function CheckoutModal({
                   </span>
                 </div>
                 <span style={{ fontSize: 12, fontWeight: 600 }}>
-                  Cards (Visa / Mastercard / Verve) · Instant Bank Transfer · USSD · Apple Pay
+                  Platform-Controlled Delivery · Seller ships to Oction Hub → Inspection → Tracked Delivery
                 </span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13 }}>
                   TOTAL: {formatNgn(totalNgn)} ({formatCurrency(totalUsd)} USD)

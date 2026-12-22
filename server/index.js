@@ -27,9 +27,11 @@ import {
 } from './auth.js';
 import {
   calculateOrderTotals,
+  DELIVERY_STAGES,
   getPaymentConfig,
   initPaystackCheckout,
   initStripeCheckout,
+  PLATFORM_HUB_ADDRESS,
   verifyPaystackTransaction,
   verifyStripeSession,
 } from './payments.js';
@@ -81,7 +83,14 @@ function attachUser(req, _res, next) {
 
 function requireAuth(req, res, next) {
   if (!req.user) {
-    return res.status(401).json({ error: 'Sign in or create a RAW1 account to continue.' });
+    return res.status(401).json({ error: 'Sign in or create an Oction account to continue.' });
+  }
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required.' });
   }
   next();
 }
@@ -148,7 +157,7 @@ app.get('/api/stream', (req, res) => {
   });
 });
 
-// ---- Order Helper ----
+// ---- Order Helper (Oction 10% commission + Platform-Controlled Delivery) ----
 function ensurePendingOrderForWonLot(db, lot, buyerId) {
   const existing = db.orders.find((o) => o.lotId === lot.id && o.buyerId === buyerId);
   if (existing) return existing;
@@ -166,12 +175,22 @@ function ensurePendingOrderForWonLot(db, lot, buyerId) {
     buyerName: buyer?.name || lot.bids[lot.bids.length - 1]?.bidderName || 'Collector',
     buyerEmail: buyer?.email || '',
     buyerPaddle: buyer?.paddle || lot.bids[lot.bids.length - 1]?.paddle || '#000',
+    sellerId: lot.consignorId || 'studio-raw',
+    sellerName: lot.consignorName || lot.creator,
     ...totals,
     status: 'pending_payment',
+    deliveryStage: 'pending_payment',
+    hubAddress: PLATFORM_HUB_ADDRESS,
+    sellerInboundTracking: null,
+    buyerOutboundTracking: null,
+    carrier: 'Oction Verified Express',
+    payoutStatus: 'held',
+    payoutReleasedAt: null,
     provider: null,
     mode: null,
     reference: null,
     shippingAddress: null,
+    messages: [],
     createdAt: Date.now(),
     paidAt: null,
   };
@@ -431,7 +450,9 @@ app.get('/api/orders', requireAuth, (req, res) => {
   }
   if (created) saveDb();
 
-  const myOrders = db.orders.filter((o) => o.buyerId === req.user.id);
+  const myOrders = db.orders.filter(
+    (o) => o.buyerId === req.user.id || o.sellerId === req.user.id
+  );
   res.json({ orders: myOrders, paymentConfig: getPaymentConfig() });
 });
 
@@ -517,11 +538,21 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
 
     const now = Date.now();
     order.status = 'paid';
+    order.deliveryStage = 'paid';
     order.provider = provider;
     order.mode = verification.mode;
     order.reference = verification.reference || ref;
-    order.paymentChannel = String(req.body?.channel || (provider === 'paystack' ? 'Paystack Card / Transfer' : 'Stripe Card'));
+    order.paymentChannel = String(req.body?.channel || 'Paystack Card / Transfer');
     order.paidAt = now;
+    if (!Array.isArray(order.messages)) order.messages = [];
+    order.messages.push({
+      id: `om-${crypto.randomUUID().slice(0, 8)}`,
+      senderId: 'system',
+      senderName: 'Oction Logistics Hub',
+      senderRole: 'admin',
+      text: `Payment verified (${provider.toUpperCase()}). Seller (${order.sellerName}) has been notified to ship to Oction Hub: ${order.hubAddress}.`,
+      timestamp: now,
+    });
 
     lot.paymentStatus = 'paid';
     lot.paymentProvider = provider;
@@ -557,6 +588,193 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err?.message || 'Payment verification failed.' });
   }
+});
+
+// Seller ships paid item to Oction Hub (Platform-Controlled Delivery)
+app.post('/api/orders/:id/seller-ship', requireAuth, (req, res) => {
+  const db = getDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  if (order.sellerId !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Only the seller or Oction Admin can update hub shipment.' });
+  }
+  if (order.status !== 'paid') {
+    return res.status(400).json({ error: 'Wait until buyer completes payment before shipping to Oction Hub.' });
+  }
+
+  const tracking =
+    String(req.body?.trackingNumber || '').trim() ||
+    `OCT-IN-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+  order.sellerInboundTracking = tracking;
+  order.deliveryStage = 'seller_shipped_to_hub';
+  if (!Array.isArray(order.messages)) order.messages = [];
+  order.messages.push({
+    id: `om-${crypto.randomUUID().slice(0, 8)}`,
+    senderId: req.user.id,
+    senderName: req.user.name,
+    senderRole: req.user.role === 'admin' ? 'admin' : 'seller',
+    text: `Shipped piece to Oction Logistics Hub. Inbound tracking: ${tracking}`,
+    timestamp: Date.now(),
+  });
+  saveDb();
+
+  broadcast('order_updated', { order });
+  res.json({ order });
+});
+
+// Basic Delivery Messaging on an Order (Buyer, Seller, or Admin)
+app.post('/api/orders/:id/messages', requireAuth, (req, res) => {
+  const db = getDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  const isParticipant =
+    order.buyerId === req.user.id ||
+    order.sellerId === req.user.id ||
+    req.user.role === 'admin';
+  if (!isParticipant) {
+    return res.status(403).json({ error: 'Not authorized to message on this order.' });
+  }
+
+  const cleanText = String(req.body?.text || '').trim().slice(0, 320);
+  if (!cleanText) return res.status(400).json({ error: 'Message cannot be empty.' });
+
+  if (!Array.isArray(order.messages)) order.messages = [];
+  const roleLabel =
+    req.user.role === 'admin'
+      ? 'admin'
+      : order.buyerId === req.user.id
+        ? 'buyer'
+        : 'seller';
+
+  const msg = {
+    id: `om-${crypto.randomUUID().slice(0, 8)}`,
+    senderId: req.user.id,
+    senderName: req.user.name,
+    senderRole: roleLabel,
+    text: cleanText,
+    timestamp: Date.now(),
+  };
+
+  order.messages.push(msg);
+  saveDb();
+
+  broadcast('order_updated', { order });
+  res.status(201).json({ message: msg, order });
+});
+
+// ================================================================
+// SIMPLE ADMIN PANEL ROUTES (Manage Listings, Users, Transactions & Hub)
+// ================================================================
+
+app.get('/api/admin/overview', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const paidOrders = db.orders.filter((o) => o.status === 'paid');
+  const totalGmv = paidOrders.reduce((s, o) => s + (o.subtotalUsd || 0), 0);
+  const platformRevenue = paidOrders.reduce((s, o) => s + (o.platformRevenueUsd || 0), 0);
+  const pendingPayouts = paidOrders
+    .filter((o) => o.payoutStatus !== 'released')
+    .reduce((s, o) => s + (o.sellerPayoutUsd || 0), 0);
+  const releasedPayouts = paidOrders
+    .filter((o) => o.payoutStatus === 'released')
+    .reduce((s, o) => s + (o.sellerPayoutUsd || 0), 0);
+
+  res.json({
+    stats: {
+      totalGmv,
+      platformRevenue,
+      pendingPayouts,
+      releasedPayouts,
+      totalUsers: db.users.length,
+      activeLots: db.lots.filter((l) => l.status === 'live').length,
+      soldLots: db.lots.filter((l) => l.status === 'sold').length,
+      unsoldLots: db.lots.filter((l) => l.status === 'unsold').length,
+    },
+    users: db.users.map(sanitizeUser),
+    orders: db.orders,
+    lots: db.lots.map((l) => sanitizeLotForClient(l, req.user.id)),
+  });
+});
+
+app.post('/api/admin/orders/:id/stage', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  const { stage, trackingNumber, carrier, note } = req.body || {};
+  if (!DELIVERY_STAGES.includes(stage)) {
+    return res.status(400).json({ error: 'Invalid delivery stage.' });
+  }
+
+  order.deliveryStage = stage;
+  if (carrier && String(carrier).trim()) {
+    order.carrier = String(carrier).trim();
+  }
+  if (stage === 'shipped_to_buyer') {
+    order.buyerOutboundTracking =
+      String(trackingNumber || '').trim() ||
+      `OCT-DHL-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+  }
+  if (stage === 'delivered') {
+    order.payoutStatus = 'released';
+    order.payoutReleasedAt = Date.now();
+  }
+
+  const stageNote =
+    note && String(note).trim()
+      ? String(note).trim()
+      : stage === 'hub_inspecting'
+        ? 'Received at Oction Hub — condition & 1-of-1 verification in progress.'
+        : stage === 'shipped_to_buyer'
+          ? `Inspection passed! Packaged & dispatched via ${order.carrier}. Tracking #: ${order.buyerOutboundTracking}`
+          : stage === 'delivered'
+            ? `Confirmed delivered to buyer! Seller payout ($${order.sellerPayoutUsd.toLocaleString()} after 10% commission) released.`
+            : `Order updated to stage: ${stage}`;
+
+  if (!Array.isArray(order.messages)) order.messages = [];
+  order.messages.push({
+    id: `om-${crypto.randomUUID().slice(0, 8)}`,
+    senderId: req.user.id,
+    senderName: 'Oction Hub Admin',
+    senderRole: 'admin',
+    text: stageNote,
+    timestamp: Date.now(),
+  });
+  saveDb();
+
+  broadcast('order_updated', { order });
+  res.json({ order });
+});
+
+app.patch('/api/admin/lots/:id', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const lot = db.lots.find((l) => l.id === req.params.id);
+  if (!lot) return res.status(404).json({ error: 'Lot not found.' });
+
+  const { featured, status } = req.body || {};
+  if (typeof featured === 'boolean') {
+    if (featured) {
+      for (const l of db.lots) l.featured = false;
+    }
+    lot.featured = featured;
+  }
+  if (status === 'live' || status === 'unsold' || status === 'sold') {
+    lot.status = status;
+  }
+  saveDb();
+  broadcast('reset', { time: Date.now() });
+  res.json({ lot: sanitizeLotForClient(lot, req.user.id) });
+});
+
+app.delete('/api/admin/lots/:id', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const idx = db.lots.findIndex((l) => l.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Lot not found.' });
+  db.lots.splice(idx, 1);
+  saveDb();
+  broadcast('reset', { time: Date.now() });
+  res.json({ ok: true });
 });
 
 // ================================================================
@@ -646,7 +864,7 @@ app.get('/api/lots/:id', (req, res) => {
   res.json({ lot: sanitizeLotForClient(lot, cid), serverTime: Date.now() });
 });
 
-app.post('/api/lots', requireAuth, upload.single('image'), (req, res) => {
+app.post('/api/lots', requireAuth, upload.array('images', 5), (req, res) => {
   const db = getDb();
   const body = req.body || {};
 
@@ -675,15 +893,19 @@ app.post('/api/lots', requireAuth, upload.single('image'), (req, res) => {
 
   const durationMinutes = Math.max(
     5,
-    Math.min(10080, Math.round(Number(body.durationMinutes || 180)))
+    Math.min(10080, Math.round(Number(body.durationMinutes || 4320)))
   );
 
-  let imageUrl = '/lots/street-jacket.svg';
-  if (req.file) {
-    imageUrl = `/uploads/${req.file.filename}`;
-  } else if (body.imageUrl && typeof body.imageUrl === 'string' && body.imageUrl.trim()) {
-    imageUrl = body.imageUrl.trim();
+  const uploadedFiles = Array.isArray(req.files) ? req.files : [];
+  let images = uploadedFiles.map((f) => `/uploads/${f.filename}`);
+  if (images.length === 0) {
+    if (body.imageUrl && typeof body.imageUrl === 'string' && body.imageUrl.trim()) {
+      images = [body.imageUrl.trim()];
+    } else {
+      images = ['/lots/street-jacket.svg'];
+    }
   }
+  const imageUrl = images[0];
 
   const seq = db.nextLotSequence || db.lots.length + 1;
   db.nextLotSequence = seq + 1;
@@ -699,7 +921,7 @@ app.post('/api/lots', requireAuth, upload.single('image'), (req, res) => {
   }
   provenanceList.push({
     year: '2026',
-    event: `Verified & dropped directly on RAW1 // 1OF1 Floor (${req.user.name})`,
+    event: `Listed on Oction 1-of-1 Floor by ${req.user.name} (Platform-controlled delivery)`,
   });
 
   const newLot = {
@@ -712,18 +934,19 @@ app.post('/api/lots', requireAuth, upload.single('image'), (req, res) => {
     category,
     edition: String(body.edition || '1 OF 1 — NO COPIES').trim(),
     imageUrl,
+    images,
     featured: false,
     description:
       String(body.description || '').trim() ||
-      'A raw one-of-one piece verified for uniqueness and dropped live on the RAW1 street auction floor.',
+      'A singular one-of-one piece listed on Oction with platform-controlled inspection and tracked delivery.',
     materials: String(body.materials || 'Custom hand-worked materials').trim(),
     dimensions: String(body.dimensions || '1-of-1 custom sizing').trim(),
     condition: String(body.condition || 'DS / Fresh Off Studio Wall').trim(),
-    certificateId: `RAW1-2026-NEW-${padded}`,
+    certificateId: `OCT-2026-NEW-${padded}`,
     provenance: provenanceList,
     shippingNote:
       String(body.shippingNote || '').trim() ||
-      'Ships worldwide in custom archive packaging with 1/1 Authenticity Tag.',
+      'Seller ships to Oction Hub → condition check & packaging → tracked delivery to buyer.',
     startingPrice,
     currentBid: startingPrice,
     reservePrice,
@@ -1001,5 +1224,5 @@ app.use((err, _req, res, _next) => {
 
 app.listen(PORT, '127.0.0.1', () => {
   getDb();
-  console.log(`RAW1™ 1OF1 Auction API listening on http://127.0.0.1:${PORT}`);
+  console.log(`OCTION™ 1OF1 Auction API listening on http://127.0.0.1:${PORT}`);
 });

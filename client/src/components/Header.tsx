@@ -6,6 +6,7 @@ import {
   Moon,
   Plus,
   Radio,
+  Shield,
   Sparkles,
   Sun,
   UserCheck,
@@ -67,8 +68,8 @@ export function Header({
     },
     {
       id: 'tag-2',
-      badge: 'LDN ↔ LOS',
-      text: '2M SNIPE SHIELD ACTIVE // CONFIDENTIAL AUTO-BID PROXY // INSTA-COP AVAILABLE',
+      badge: 'OCTION HUB',
+      text: '10% COMMISSION · PLATFORM-CONTROLLED INSPECTION & TRACKED GLOBAL DELIVERY',
       lotId: undefined,
     },
   ];
@@ -124,8 +125,8 @@ export function Header({
             onClick={() => onChangeView('catalogue')}
           >
             <div className="brand-stamp">
-              <span className="brand-wordmark">RAW1™</span>
-              <span className="brand-sub">1OF1 STREET LOT · LDN ↔ LOS</span>
+              <span className="brand-wordmark">OCTION™</span>
+              <span className="brand-sub">1OF1 UNIQUE PIECES · WORLDWIDE</span>
             </div>
           </button>
 
@@ -164,6 +165,17 @@ export function Header({
               <span>Saved</span>
               {watchCount > 0 && <span className="nav-badge">{watchCount}</span>}
             </button>
+
+            {user?.role === 'admin' && (
+              <button
+                type="button"
+                className={`nav-btn ${activeView === 'admin' ? 'active' : ''}`}
+                onClick={() => onChangeView('admin')}
+              >
+                <Shield size={15} />
+                <span>Admin</span>
+              </button>
+            )}
           </nav>
 
           <div className="header-actions">
@@ -257,10 +269,10 @@ export function Footer() {
               border: '2px solid #fff',
             }}
           >
-            RAW1™
+            OCTION™
           </span>
           <span style={{ fontFamily: 'var(--font-mono)' }}>
-            NO RESTOCKS. NO COPIES. EVERY PIECE VERIFIED 1 OF 1 WITH SIGNED COA.
+            NO RESTOCKS. 1-OF-1 ONLY. 10% COMMISSION · PLATFORM-CONTROLLED HUB DELIVERY.
           </span>
         </div>
         <div

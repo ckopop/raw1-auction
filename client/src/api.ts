@@ -1,8 +1,11 @@
 import type {
   ActivityItem,
+  AdminOverview,
   ChatComment,
+  DeliveryStage,
   Lot,
   LotReactions,
+  OrderMessage,
   OrderRecord,
   PaymentConfig,
   ReactionKey,
@@ -115,6 +118,61 @@ export async function confirmOrderPayment(
     body: JSON.stringify(payload),
   });
   return handleJson<{ order: OrderRecord; lot: Lot }>(res);
+}
+
+export async function sellerShipOrderToHub(orderId: string, trackingNumber?: string) {
+  const res = await apiFetch(`/api/orders/${encodeURIComponent(orderId)}/seller-ship`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackingNumber }),
+  });
+  return handleJson<{ order: OrderRecord }>(res);
+}
+
+export async function postOrderMessage(orderId: string, text: string) {
+  const res = await apiFetch(`/api/orders/${encodeURIComponent(orderId)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  return handleJson<{ message: OrderMessage; order: OrderRecord }>(res);
+}
+
+// ---- Admin Panel ----
+export async function fetchAdminOverview() {
+  const res = await apiFetch('/api/admin/overview');
+  return handleJson<AdminOverview>(res);
+}
+
+export async function adminAdvanceOrderStage(
+  orderId: string,
+  payload: { stage: DeliveryStage; trackingNumber?: string; carrier?: string; note?: string }
+) {
+  const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/stage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ order: OrderRecord }>(res);
+}
+
+export async function adminUpdateLot(
+  lotId: string,
+  payload: { featured?: boolean; status?: 'live' | 'sold' | 'unsold' }
+) {
+  const res = await apiFetch(`/api/admin/lots/${encodeURIComponent(lotId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ lot: Lot }>(res);
+}
+
+export async function adminDeleteLot(lotId: string) {
+  const res = await apiFetch(`/api/admin/lots/${encodeURIComponent(lotId)}`, {
+    method: 'DELETE',
+  });
+  return handleJson<{ ok: boolean }>(res);
 }
 
 // ---- Catalogue & Live Floor ----
