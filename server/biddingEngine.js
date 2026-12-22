@@ -42,6 +42,10 @@ export function sanitizeLotForClient(lot, collectorId = '') {
     isWatching: Boolean(collectorId && Array.isArray(lot.watchers) && lot.watchers.includes(collectorId)),
     myMaxBid: myProxy ? myProxy.maxAmount : null,
     hasActiveProxy: Boolean(proxyBids && Object.keys(proxyBids).length > 0),
+    paymentStatus: lot.paymentStatus || (lot.status === 'sold' ? 'pending_payment' : 'unpaid'),
+    paymentProvider: lot.paymentProvider || null,
+    paymentReference: lot.paymentReference || null,
+    paidAt: lot.paidAt || null,
   };
 }
 

@@ -1,32 +1,59 @@
 import { useState } from 'react';
-import { Award, Flame, Gavel, Heart, Plus } from 'lucide-react';
-import type { CollectorProfile, Lot } from '../types';
+import { Award, CheckCircle2, CreditCard, Flame, Gavel, Heart, LogIn, Plus } from 'lucide-react';
+import type { Lot, OrderRecord, UserAccount } from '../types';
+import { formatCurrency } from '../utils/format';
 import { LotCard } from './LotCard';
 
 interface CollectorDashboardProps {
   mode: 'collection' | 'watchlist';
   lots: Lot[];
+  orders: OrderRecord[];
   now: number;
-  collector: CollectorProfile;
+  user: UserAccount | null;
   onOpenLot: (lot: Lot) => void;
   onToggleWatch: (lotId: string) => void;
   onOpenConsign: () => void;
+  onOpenCheckout: (lot: Lot) => void;
   onOpenCertificate: (lot: Lot) => void;
+  onOpenAuth: (tab?: 'login' | 'register', reason?: string) => void;
   onBrowseCatalogue: () => void;
 }
 
 export function CollectorDashboard({
   mode,
   lots,
+  orders,
   now,
-  collector,
+  user,
   onOpenLot,
   onToggleWatch,
   onOpenConsign,
+  onOpenCheckout,
   onOpenCertificate,
+  onOpenAuth,
   onBrowseCatalogue,
 }: CollectorDashboardProps) {
   const [subTab, setSubTab] = useState<'bidding' | 'won' | 'consigned'>('bidding');
+
+  if (!user) {
+    return (
+      <section className="empty-card">
+        <LogIn size={36} color="var(--lime)" style={{ margin: '0 auto 14px' }} />
+        <h3>SIGN IN TO ACCESS {mode === 'watchlist' ? 'SAVED HEAT' : 'MY STASH'}</h3>
+        <p style={{ maxWidth: 460, margin: '0 auto 22px', fontWeight: 600 }}>
+          Create your RAW1 account to claim a unique bidder tag, track bids, pay via Stripe or Paystack, and download verified 1/1 COAs.
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" className="btn-primary" onClick={() => onOpenAuth('login')}>
+            Sign In
+          </button>
+          <button type="button" className="btn-bronze" onClick={() => onOpenAuth('register')}>
+            Create Free Account
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   if (mode === 'watchlist') {
     const watched = lots.filter((l) => l.isWatching);
@@ -57,7 +84,7 @@ export function CollectorDashboard({
                 key={lot.id}
                 lot={lot}
                 now={now}
-                collectorId={collector.id}
+                collectorId={user.id}
                 onOpen={onOpenLot}
                 onToggleWatch={onToggleWatch}
               />
@@ -69,12 +96,12 @@ export function CollectorDashboard({
   }
 
   const activeBidding = lots.filter(
-    (l) => l.status === 'live' && l.bids.some((b) => b.bidderId === collector.id)
+    (l) => l.status === 'live' && l.bids.some((b) => b.bidderId === user.id)
   );
   const wonLots = lots.filter(
-    (l) => l.status === 'sold' && l.leadingBidderId === collector.id
+    (l) => l.status === 'sold' && l.leadingBidderId === user.id
   );
-  const consignedLots = lots.filter((l) => l.consignorId === collector.id);
+  const consignedLots = lots.filter((l) => l.consignorId === user.id);
 
   const visibleLots =
     subTab === 'bidding' ? activeBidding : subTab === 'won' ? wonLots : consignedLots;
@@ -92,8 +119,12 @@ export function CollectorDashboard({
         }}
       >
         <div>
-          <span className="eyebrow">BIDDER TAG {collector.paddle} // {collector.city}</span>
-          <h2 className="section-heading" style={{ marginTop: 8 }}>{collector.name}</h2>
+          <span className="eyebrow">
+            TAG {user.paddle} // {user.city} // {user.email}
+          </span>
+          <h2 className="section-heading" style={{ marginTop: 8 }}>
+            {user.name}
+          </h2>
           <p className="section-sub">
             {activeBidding.length} ACTIVE BIDS // {wonLots.length} COPPED // {consignedLots.length} DROPPED
           </p>
@@ -120,7 +151,7 @@ export function CollectorDashboard({
           onClick={() => setSubTab('won')}
         >
           <Award size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
-          Copped ({wonLots.length})
+          Copped & Checkout ({wonLots.length})
         </button>
         <button
           type="button"
@@ -156,28 +187,58 @@ export function CollectorDashboard({
         </div>
       ) : (
         <div className="lot-grid">
-          {visibleLots.map((lot) => (
-            <div key={lot.id} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <LotCard
-                lot={lot}
-                now={now}
-                collectorId={collector.id}
-                onOpen={onOpenLot}
-                onToggleWatch={onToggleWatch}
-              />
-              {subTab === 'won' && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ width: '100%' }}
-                  onClick={() => onOpenCertificate(lot)}
-                >
-                  <Award size={15} />
-                  <span>Open 1/1 COA Certificate</span>
-                </button>
-              )}
-            </div>
-          ))}
+          {visibleLots.map((lot) => {
+            const matchingOrder = orders.find((o) => o.lotId === lot.id);
+            const isPaid = lot.paymentStatus === 'paid' || matchingOrder?.status === 'paid';
+            return (
+              <div key={lot.id} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <LotCard
+                  lot={lot}
+                  now={now}
+                  collectorId={user.id}
+                  onOpen={onOpenLot}
+                  onToggleWatch={onToggleWatch}
+                />
+                {subTab === 'won' && (
+                  <>
+                    {!isPaid ? (
+                      <button
+                        type="button"
+                        className="btn-bronze"
+                        style={{ width: '100%' }}
+                        onClick={() => onOpenCheckout(lot)}
+                      >
+                        <CreditCard size={15} />
+                        <span>Pay Now · Stripe / Paystack</span>
+                      </button>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div
+                          className="status-pill emerald"
+                          style={{ justifyContent: 'center', padding: '6px 10px' }}
+                        >
+                          <CheckCircle2 size={13} />
+                          <span>
+                            PAID VIA {(matchingOrder?.provider || lot.paymentProvider || 'STRIPE').toUpperCase()} ·{' '}
+                            {formatCurrency(matchingOrder?.totalUsd || lot.currentBid)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ width: '100%' }}
+                          onClick={() => onOpenCertificate(lot)}
+                        >
+                          <Award size={15} />
+                          <span>Open Verified 1/1 COA</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </section>

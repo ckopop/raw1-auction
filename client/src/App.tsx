@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import {
+  confirmOrderPayment,
   consignNewLot,
   executeBuyNow,
   fetchActivity,
   fetchLot,
   fetchLots,
   fetchMeta,
+  fetchMyOrders,
+  logoutAccount,
   placeBid,
   postRoomChat,
   resetDemoCatalogue,
@@ -14,18 +17,21 @@ import {
   setLiveFloorMode,
   simulateRivalBid,
   toggleWatchLot,
+  updateAccountProfile,
 } from './api';
 import type {
   ActivityItem,
   ChatComment,
-  CollectorProfile,
   Lot,
   NavView,
+  OrderRecord,
+  PaymentConfig,
   ReactionKey,
   SortOption,
   StatusFilter,
   ThemeMode,
   ToastNotice,
+  UserAccount,
 } from './types';
 import { formatCurrency } from './utils/format';
 import { Footer, Header } from './components/Header';
@@ -36,26 +42,9 @@ import { LotRoomModal } from './components/LotRoomModal';
 import { ConsignModal } from './components/ConsignModal';
 import { CollectorDashboard } from './components/CollectorDashboard';
 import { ProfileModal } from './components/ProfileModal';
+import { AuthModal } from './components/AuthModal';
+import { CheckoutModal } from './components/CheckoutModal';
 import { CertificateModal } from './components/CertificateModal';
-
-const COLLECTOR_PRESETS: CollectorProfile[] = [
-  { id: 'collector-you', name: '@okeke.raw', paddle: '#408', city: 'East London' },
-  { id: 'collector-alt', name: '@zara.lagos', paddle: '#719', city: 'Lagos' },
-  { id: 'collector-guest', name: '@kenji.shibuya', paddle: '#902', city: 'Tokyo' },
-];
-
-function loadSavedCollector(): CollectorProfile {
-  try {
-    const raw = localStorage.getItem('raw1_collector');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.id && parsed?.name && parsed?.paddle) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return COLLECTOR_PRESETS[0];
-}
 
 function loadSavedTheme(): ThemeMode {
   try {
@@ -67,9 +56,18 @@ function loadSavedTheme(): ThemeMode {
   return 'warehouse';
 }
 
+const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
+  stripeLive: false,
+  paystackLive: false,
+  ngnRate: 1600,
+  buyerPremiumRate: 0.05,
+  flatShippingUsd: 45,
+};
+
 export function App() {
-  const [collector, setCollector] = useState<CollectorProfile>(loadSavedCollector);
+  const [user, setUser] = useState<UserAccount | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(loadSavedTheme);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
   const [categories, setCategories] = useState<string[]>([
     'Customs & Garms',
     'Street Art',
@@ -80,6 +78,7 @@ export function App() {
     'Jewelry',
   ]);
   const [lots, setLots] = useState<Lot[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [liveFloorEnabled, setLiveFloorEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -93,11 +92,16 @@ export function App() {
   const [activeLotId, setActiveLotId] = useState<string | null>(null);
   const [showConsign, setShowConsign] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [authModal, setAuthModal] = useState<{
+    open: boolean;
+    tab: 'login' | 'register';
+    reason: string | null;
+  }>({ open: false, tab: 'login', reason: null });
+  const [checkoutLot, setCheckoutLot] = useState<Lot | null>(null);
   const [certificateLot, setCertificateLot] = useState<Lot | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
-  // Sync theme attribute on document root
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
@@ -107,7 +111,6 @@ export function App() {
     }
   }, [theme]);
 
-  // 1-second ticking clock for smooth live countdowns
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -121,42 +124,93 @@ export function App() {
     }, 6200);
   }, []);
 
+  const openAuthModal = useCallback(
+    (tab: 'login' | 'register' = 'login', reason?: string) => {
+      setAuthModal({ open: true, tab, reason: reason || null });
+    },
+    []
+  );
+
+  const refreshOrders = useCallback(async (authenticated: boolean) => {
+    if (!authenticated) {
+      setOrders([]);
+      return;
+    }
+    try {
+      const res = await fetchMyOrders();
+      setOrders(res.orders);
+      setPaymentConfig(res.paymentConfig);
+    } catch {
+      // ignore if session expired
+    }
+  }, []);
+
   const refreshCatalogue = useCallback(async () => {
     try {
       const [metaRes, lotsRes, actRes] = await Promise.all([
         fetchMeta(),
-        fetchLots({ collectorId: collector.id }),
+        fetchLots({}),
         fetchActivity(),
       ]);
       setCategories(metaRes.categories);
       setLiveFloorEnabled(metaRes.liveFloorEnabled);
+      setPaymentConfig(metaRes.paymentConfig || DEFAULT_PAYMENT_CONFIG);
+      setUser(metaRes.user || null);
       setLots(lotsRes.lots);
       setActivity(actRes.activity);
+      await refreshOrders(Boolean(metaRes.user));
     } catch (err) {
       console.error('Failed loading auction data:', err);
     } finally {
       setLoading(false);
     }
-  }, [collector.id]);
+  }, [refreshOrders]);
 
   useEffect(() => {
     refreshCatalogue();
   }, [refreshCatalogue]);
 
-  // Save collector identity changes
-  const handleSaveCollector = (profile: CollectorProfile) => {
-    setCollector(profile);
-    try {
-      localStorage.setItem('raw1_collector', JSON.stringify(profile));
-    } catch {
-      // ignore
+  // Verify live Stripe / Paystack redirect return query parameters
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    const orderId = params.get('orderId');
+    const provider = params.get('provider') as 'stripe' | 'paystack' | null;
+    const sessionId = params.get('session_id') || undefined;
+    const reference = params.get('reference') || undefined;
+
+    if (paymentState === 'success' && orderId && provider && user) {
+      confirmOrderPayment(orderId, { provider, sessionId, reference })
+        .then((res) => {
+          setLots((prev) => prev.map((l) => (l.id === res.lot.id ? res.lot : l)));
+          refreshOrders(true);
+          pushToast({
+            tone: 'success',
+            title: `Payment Confirmed (${provider.toUpperCase()})`,
+            detail: `${res.lot.lotNumber} is officially yours! Verified 1/1 COA unlocked.`,
+            lotId: res.lot.id,
+          });
+          setCertificateLot(res.lot);
+        })
+        .catch((err) => {
+          pushToast({
+            tone: 'alert',
+            title: 'Payment Verification Issue',
+            detail: err instanceof Error ? err.message : 'Could not verify payment.',
+          });
+        })
+        .finally(() => {
+          window.history.replaceState({}, '', window.location.pathname);
+        });
+    } else if (paymentState === 'cancelled') {
+      pushToast({
+        tone: 'warning',
+        title: 'Checkout Cancelled',
+        detail: 'Your won drop is still waiting in My Stash → Copped & Checkout.',
+      });
+      window.history.replaceState({}, '', window.location.pathname);
     }
-    pushToast({
-      tone: 'info',
-      title: `Active Tag: ${profile.paddle}`,
-      detail: `Bidding on the floor as ${profile.name} (${profile.city}).`,
-    });
-  };
+  }, [user, pushToast, refreshOrders]);
 
   // Real-time Server-Sent Events (SSE) subscription
   useEffect(() => {
@@ -166,9 +220,7 @@ export function App() {
       try {
         const payload = JSON.parse((evt as MessageEvent).data);
         const updatedLot: Lot = payload.lot;
-
-        // Fetch personalized copy so myMaxBid & isWatching remain accurate
-        const personal = await fetchLot(updatedLot.id, collector.id).catch(() => null);
+        const personal = await fetchLot(updatedLot.id).catch(() => null);
         const finalLot = personal ? personal.lot : updatedLot;
 
         setLots((prev) => {
@@ -182,17 +234,17 @@ export function App() {
           setActivity((prev) => [payload.activity, ...prev].slice(0, 30));
         }
 
-        if (Array.isArray(payload.outbidUserIds) && payload.outbidUserIds.includes(collector.id)) {
+        if (user && Array.isArray(payload.outbidUserIds) && payload.outbidUserIds.includes(user.id)) {
           pushToast({
             tone: 'alert',
             title: `Outbid on ${finalLot.lotNumber}!`,
-            detail: `${finalLot.leadingPaddle} now leads "${finalLot.title}" at ${formatCurrency(finalLot.currentBid)}.`,
+            detail: `TAG ${finalLot.leadingPaddle} now leads "${finalLot.title}" at ${formatCurrency(finalLot.currentBid)}.`,
             lotId: finalLot.id,
           });
         } else if (payload.extended) {
           pushToast({
             tone: 'warning',
-            title: `Soft-Close Extended · ${finalLot.lotNumber}`,
+            title: `Snipe Shield Extended · ${finalLot.lotNumber}`,
             detail: `Late bid extended "${finalLot.title}" by 2 minutes.`,
             lotId: finalLot.id,
           });
@@ -212,7 +264,7 @@ export function App() {
         }
         pushToast({
           tone: 'info',
-          title: `New 1-of-1 Piece Listed · ${created.lotNumber}`,
+          title: `Fresh 1/1 Drop · ${created.lotNumber}`,
           detail: `"${created.title}" by ${created.creator} opens at ${formatCurrency(created.startingPrice)}.`,
           lotId: created.id,
         });
@@ -225,7 +277,7 @@ export function App() {
       try {
         const payload = JSON.parse((evt as MessageEvent).data);
         const settled: Lot = payload.lot;
-        const personal = await fetchLot(settled.id, collector.id).catch(() => null);
+        const personal = await fetchLot(settled.id).catch(() => null);
         const finalLot = personal ? personal.lot : settled;
 
         setLots((prev) => prev.map((l) => (l.id === finalLot.id ? finalLot : l)));
@@ -233,13 +285,30 @@ export function App() {
           setActivity((prev) => [payload.activity, ...prev].slice(0, 30));
         }
 
-        if (payload.winnerId === collector.id) {
+        if (user && payload.winnerId === user.id) {
+          refreshOrders(true);
           pushToast({
             tone: 'success',
-            title: `You Won ${finalLot.lotNumber}!`,
-            detail: `"${finalLot.title}" is now in your collection at ${formatCurrency(finalLot.currentBid)}.`,
+            title: `YOU COPPED ${finalLot.lotNumber}!`,
+            detail: `Complete Stripe or Paystack checkout to unlock your 1/1 COA & shipping.`,
             lotId: finalLot.id,
           });
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('order_paid', async (evt) => {
+      try {
+        const payload = JSON.parse((evt as MessageEvent).data);
+        const updatedLot: Lot = payload.lot;
+        setLots((prev) => prev.map((l) => (l.id === updatedLot.id ? updatedLot : l)));
+        if (payload.activity) {
+          setActivity((prev) => [payload.activity, ...prev].slice(0, 30));
+        }
+        if (user && payload.buyerId === user.id) {
+          refreshOrders(true);
         }
       } catch {
         // ignore
@@ -292,7 +361,7 @@ export function App() {
     });
 
     return () => es.close();
-  }, [collector.id, pushToast, refreshCatalogue]);
+  }, [user, pushToast, refreshCatalogue, refreshOrders]);
 
   // Derived filtered & sorted catalogue
   const filteredLots = useMemo(() => {
@@ -359,39 +428,97 @@ export function App() {
   const liveCount = useMemo(() => lots.filter((l) => l.status === 'live').length, [lots]);
   const watchCount = useMemo(() => lots.filter((l) => l.isWatching).length, [lots]);
   const activeBidCount = useMemo(
-    () => lots.filter((l) => l.status === 'live' && l.bids.some((b) => b.bidderId === collector.id)).length,
-    [lots, collector.id]
+    () =>
+      user
+        ? lots.filter((l) => l.status === 'live' && l.bids.some((b) => b.bidderId === user.id)).length
+        : 0,
+    [lots, user]
   );
   const outbidCount = useMemo(
     () =>
-      lots.filter(
-        (l) =>
-          l.status === 'live' &&
-          l.bids.some((b) => b.bidderId === collector.id) &&
-          l.leadingBidderId !== collector.id
-      ).length,
-    [lots, collector.id]
+      user
+        ? lots.filter(
+            (l) =>
+              l.status === 'live' &&
+              l.bids.some((b) => b.bidderId === user.id) &&
+              l.leadingBidderId !== user.id
+          ).length
+        : 0,
+    [lots, user]
+  );
+  const pendingCheckoutCount = useMemo(
+    () =>
+      user
+        ? lots.filter(
+            (l) =>
+              l.status === 'sold' &&
+              l.leadingBidderId === user.id &&
+              l.paymentStatus !== 'paid'
+          ).length
+        : 0,
+    [lots, user]
   );
 
-  // Actions
-  async function handleSubmitBid(lotId: string, amount: number, mode: 'manual' | 'proxy') {
-    const res = await placeBid(lotId, {
-      bidderId: collector.id,
-      bidderName: collector.name,
-      paddle: collector.paddle,
-      amount,
-      mode,
+  // Auth handlers
+  async function handleAuthenticated(loggedInUser: UserAccount) {
+    setUser(loggedInUser);
+    await refreshCatalogue();
+    pushToast({
+      tone: 'success',
+      title: `Welcome, ${loggedInUser.name} (TAG ${loggedInUser.paddle})`,
+      detail: 'You are signed in and live on the RAW1 floor.',
     });
+  }
+
+  async function handleUpdateProfile(payload: {
+    name: string;
+    city: string;
+    role: 'collector' | 'creator';
+  }) {
+    const res = await updateAccountProfile(payload);
+    setUser(res.user);
+    pushToast({
+      tone: 'info',
+      title: 'Account Updated',
+      detail: `Handle: ${res.user.name} · City: ${res.user.city}`,
+    });
+  }
+
+  async function handleLogout() {
+    await logoutAccount();
+    setUser(null);
+    setOrders([]);
+    await refreshCatalogue();
+    pushToast({
+      tone: 'info',
+      title: 'Signed Out',
+      detail: 'Sign in anytime to place bids or drop pieces.',
+    });
+  }
+
+  // Protected auction actions
+  async function handleSubmitBid(lotId: string, amount: number, mode: 'manual' | 'proxy') {
+    if (!user) {
+      openAuthModal('login', 'Sign in or create an account to drop bids on the floor.');
+      return;
+    }
+    const res = await placeBid(lotId, { amount, mode });
     setLots((prev) => prev.map((l) => (l.id === res.lot.id ? res.lot : l)));
     pushToast({
       tone: res.callerWonLead ? 'success' : 'alert',
-      title: res.callerWonLead ? `Bid Confirmed · ${res.lot.lotNumber}` : `Outbid by Proxy · ${res.lot.lotNumber}`,
+      title: res.callerWonLead
+        ? `Bid Locked · ${res.lot.lotNumber}`
+        : `Outbid by Auto-Proxy · ${res.lot.lotNumber}`,
       detail: res.statusMessage,
       lotId: res.lot.id,
     });
   }
 
   async function handleQuickBid(lot: Lot) {
+    if (!user) {
+      openAuthModal('login', `Sign in to Quick Bid ${formatCurrency(lot.nextMinimumBid)} on ${lot.lotNumber}.`);
+      return;
+    }
     try {
       await handleSubmitBid(lot.id, lot.nextMinimumBid, 'manual');
     } catch (err) {
@@ -404,23 +531,33 @@ export function App() {
   }
 
   async function handleBuyNow(lotId: string) {
-    const res = await executeBuyNow(lotId, {
-      bidderId: collector.id,
-      bidderName: collector.name,
-      paddle: collector.paddle,
-    });
+    if (!user) {
+      openAuthModal('login', 'Sign in to Insta-Cop this 1-of-1 piece and pay via Stripe or Paystack.');
+      return;
+    }
+    const res = await executeBuyNow(lotId);
     setLots((prev) => prev.map((l) => (l.id === res.lot.id ? res.lot : l)));
+    if (res.order) {
+      setOrders((prev) => [res.order, ...prev.filter((o) => o.id !== res.order.id)]);
+    }
     pushToast({
       tone: 'success',
-      title: `Acquired · ${res.lot.lotNumber}`,
-      detail: res.statusMessage,
+      title: `INSTA-COPPED · ${res.lot.lotNumber}!`,
+      detail: 'Complete Stripe or Paystack checkout to lock in shipping & 1/1 COA.',
       lotId: res.lot.id,
     });
+    // Jump straight into Stripe / Paystack checkout!
+    setActiveLotId(null);
+    setCheckoutLot(res.lot);
   }
 
   async function handleToggleWatch(lotId: string) {
+    if (!user) {
+      openAuthModal('login', 'Sign in to save drops to your personal Watchlist.');
+      return;
+    }
     try {
-      const res = await toggleWatchLot(lotId, collector.id);
+      const res = await toggleWatchLot(lotId);
       setLots((prev) => prev.map((l) => (l.id === res.lot.id ? res.lot : l)));
     } catch (err) {
       console.error(err);
@@ -428,17 +565,16 @@ export function App() {
   }
 
   async function handleSimulateRival(lotId: string) {
-    const res = await simulateRivalBid(lotId, collector.id);
+    const res = await simulateRivalBid(lotId);
     setLots((prev) => prev.map((l) => (l.id === res.lot.id ? res.lot : l)));
   }
 
   async function handleSendChat(lotId: string, text: string) {
-    const res = await postRoomChat(lotId, {
-      senderId: collector.id,
-      senderName: collector.name,
-      paddle: collector.paddle,
-      text,
-    });
+    if (!user) {
+      openAuthModal('login', 'Sign in to join the live floor chat.');
+      return;
+    }
+    const res = await postRoomChat(lotId, text);
     setLots((prev) =>
       prev.map((l) => {
         if (l.id !== lotId) return l;
@@ -450,14 +586,18 @@ export function App() {
   }
 
   async function handleSendReaction(lotId: string, reaction: ReactionKey) {
-    const res = await sendHypeReaction(lotId, {
-      reaction,
-      paddle: collector.paddle,
-      senderName: collector.name,
-    });
+    const res = await sendHypeReaction(lotId, reaction);
     setLots((prev) =>
       prev.map((l) => (l.id === lotId ? { ...l, reactions: res.reactions } : l))
     );
+  }
+
+  function handleOpenConsignClick() {
+    if (!user) {
+      openAuthModal('register', 'Create an account or sign in to drop your 1-of-1 piece onto the RAW1 floor.');
+      return;
+    }
+    setShowConsign(true);
   }
 
   async function handleConsignSubmit(formData: FormData) {
@@ -476,10 +616,10 @@ export function App() {
       setLiveFloorEnabled(res.liveFloorEnabled);
       pushToast({
         tone: 'info',
-        title: res.liveFloorEnabled ? 'Live Floor Room Active' : 'Live Floor Room Paused',
+        title: res.liveFloorEnabled ? 'Hype Bots Active' : 'Hype Bots Paused',
         detail: res.liveFloorEnabled
-          ? 'International rival collectors will now actively bid on live lots.'
-          : 'Automatic rival floor bidding paused.',
+          ? 'Street collectors will now actively bid and chat live on the floor.'
+          : 'Simulated floor bidding paused.',
       });
     } catch (err) {
       console.error(err);
@@ -491,8 +631,8 @@ export function App() {
     await refreshCatalogue();
     pushToast({
       tone: 'info',
-      title: 'Demo Catalogue Restored',
-      detail: 'All 8 curated 1-of-1 lots and live countdown timers have been reset.',
+      title: 'Demo Floor Restored',
+      detail: 'All 8 curated 1-of-1 street drops & timers have been reset.',
     });
   }
 
@@ -501,9 +641,10 @@ export function App() {
       <Header
         activeView={activeView}
         onChangeView={setActiveView}
-        collector={collector}
+        user={user}
         onOpenProfile={() => setShowProfile(true)}
-        onOpenConsign={() => setShowConsign(true)}
+        onOpenAuth={openAuthModal}
+        onOpenConsign={handleOpenConsignClick}
         liveFloorEnabled={liveFloorEnabled}
         onToggleLiveFloor={handleToggleLiveFloor}
         theme={theme}
@@ -513,6 +654,7 @@ export function App() {
         watchCount={watchCount}
         outbidCount={outbidCount}
         activeBidCount={activeBidCount}
+        pendingCheckoutCount={pendingCheckoutCount}
       />
 
       <main className="page-container" style={{ flex: 1, width: '100%' }}>
@@ -527,7 +669,7 @@ export function App() {
               <HeroSpotlight
                 lot={heroLot}
                 now={now}
-                collectorId={collector.id}
+                collectorId={user?.id || ''}
                 onOpenRoom={(l) => setActiveLotId(l.id)}
                 onQuickBid={handleQuickBid}
               />
@@ -571,7 +713,7 @@ export function App() {
                     key={lot.id}
                     lot={lot}
                     now={now}
-                    collectorId={collector.id}
+                    collectorId={user?.id || ''}
                     onOpen={(l) => setActiveLotId(l.id)}
                     onToggleWatch={handleToggleWatch}
                   />
@@ -583,12 +725,15 @@ export function App() {
           <CollectorDashboard
             mode={activeView}
             lots={lots}
+            orders={orders}
             now={now}
-            collector={collector}
+            user={user}
             onOpenLot={(l) => setActiveLotId(l.id)}
             onToggleWatch={handleToggleWatch}
-            onOpenConsign={() => setShowConsign(true)}
+            onOpenConsign={handleOpenConsignClick}
+            onOpenCheckout={(l) => setCheckoutLot(l)}
             onOpenCertificate={(l) => setCertificateLot(l)}
+            onOpenAuth={openAuthModal}
             onBrowseCatalogue={() => setActiveView('catalogue')}
           />
         )}
@@ -601,40 +746,76 @@ export function App() {
         <LotRoomModal
           lot={activeLot}
           now={now}
-          collector={collector}
+          collector={user}
           onClose={() => setActiveLotId(null)}
+          onRequireAuth={(reason) => openAuthModal('login', reason)}
           onSubmitBid={handleSubmitBid}
           onBuyNow={handleBuyNow}
           onToggleWatch={handleToggleWatch}
           onSimulateRival={handleSimulateRival}
           onSendChat={handleSendChat}
           onSendReaction={handleSendReaction}
+          onOpenCheckout={(l) => {
+            setActiveLotId(null);
+            setCheckoutLot(l);
+          }}
           onOpenCertificate={(l) => setCertificateLot(l)}
         />
       )}
 
-      {/* Consign a Piece Modal */}
-      {showConsign && (
+      {/* Drop a Piece Modal */}
+      {showConsign && user && (
         <ConsignModal
           categories={categories}
-          collector={collector}
+          collector={user}
           onClose={() => setShowConsign(false)}
           onSubmit={handleConsignSubmit}
         />
       )}
 
-      {/* Collector Paddle Profile Modal */}
-      {showProfile && (
+      {/* Account Settings Modal */}
+      {showProfile && user && (
         <ProfileModal
-          collector={collector}
-          presets={COLLECTOR_PRESETS}
-          onSave={handleSaveCollector}
+          user={user}
+          onUpdateProfile={handleUpdateProfile}
+          onLogout={handleLogout}
           onResetDemo={handleResetDemo}
           onClose={() => setShowProfile(false)}
         />
       )}
 
-      {/* Digital Certificate of Provenance */}
+      {/* Real Sign In / Register Modal */}
+      {authModal.open && (
+        <AuthModal
+          initialTab={authModal.tab}
+          reason={authModal.reason}
+          onAuthenticated={handleAuthenticated}
+          onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
+        />
+      )}
+
+      {/* Stripe & Paystack Dual Checkout Modal */}
+      {checkoutLot && user && (
+        <CheckoutModal
+          lot={checkoutLot}
+          user={user}
+          paymentConfig={paymentConfig}
+          onPaid={(order, updatedLot) => {
+            setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+            setLots((prev) => prev.map((l) => (l.id === updatedLot.id ? updatedLot : l)));
+            pushToast({
+              tone: 'success',
+              title: `PAID VIA ${(order.provider || 'STRIPE').toUpperCase()}`,
+              detail: `${updatedLot.lotNumber} settled (${order.reference}). 1/1 COA ready!`,
+              lotId: updatedLot.id,
+            });
+          }}
+          onOpenCertificate={(l) => setCertificateLot(l)}
+          onClose={() => setCheckoutLot(null)}
+        />
+      )}
+
+      {/* Verified 1/1 Street COA Certificate */}
       {certificateLot && (
         <CertificateModal lot={certificateLot} onClose={() => setCertificateLot(null)} />
       )}
@@ -649,13 +830,13 @@ export function App() {
                 if (t.lotId) setActiveLotId(t.lotId);
               }}
             >
-              <div style={{ fontWeight: 600, fontSize: 13 }}>{t.title}</div>
-              <div style={{ fontSize: 12, color: '#cfc6b8', marginTop: 2 }}>{t.detail}</div>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>{t.title}</div>
+              <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>{t.detail}</div>
             </div>
             <button
               type="button"
               onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
-              style={{ background: 'none', border: 'none', color: '#9c9286', padding: 2 }}
+              style={{ background: 'none', border: 'none', color: 'inherit', padding: 2 }}
               aria-label="Dismiss notification"
             >
               <X size={15} />

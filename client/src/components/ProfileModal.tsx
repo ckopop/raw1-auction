@@ -1,35 +1,49 @@
 import { useState } from 'react';
-import { RotateCcw, UserCheck, X } from 'lucide-react';
-import type { CollectorProfile } from '../types';
+import { LogOut, RotateCcw, UserCheck, X } from 'lucide-react';
+import type { UserAccount } from '../types';
 
 interface ProfileModalProps {
-  collector: CollectorProfile;
-  presets: CollectorProfile[];
-  onSave: (profile: CollectorProfile) => void;
+  user: UserAccount;
+  onUpdateProfile: (payload: { name: string; city: string; role: 'collector' | 'creator' }) => Promise<void>;
+  onLogout: () => Promise<void>;
   onResetDemo: () => Promise<void>;
   onClose: () => void;
 }
 
 export function ProfileModal({
-  collector,
-  presets,
-  onSave,
+  user,
+  onUpdateProfile,
+  onLogout,
   onResetDemo,
   onClose,
 }: ProfileModalProps) {
-  const [name, setName] = useState(collector.name);
-  const [paddle, setPaddle] = useState(collector.paddle);
-  const [city, setCity] = useState(collector.city);
+  const [name, setName] = useState(user.name);
+  const [city, setCity] = useState(user.city);
+  const [role, setRole] = useState<'collector' | 'creator'>(user.role || 'collector');
+  const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleSave(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    onSave({
-      id: collector.id,
-      name: name.trim() || '@collector',
-      paddle: paddle.trim().startsWith('#') ? paddle.trim() : `#${paddle.trim() || '408'}`,
-      city: city.trim() || 'London',
-    });
+    setError(null);
+    setSaving(true);
+    try {
+      await onUpdateProfile({
+        name: name.trim() || user.name,
+        city: city.trim() || user.city,
+        role,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update account.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleLogoutClick() {
+    await onLogout();
     onClose();
   }
 
@@ -49,10 +63,18 @@ export function ProfileModal({
         <div className="modal-header">
           <div>
             <span className="eyebrow" style={{ background: '#0d0d0d', color: '#c8ff2e' }}>
-              BIDDER PASS
+              VERIFIED ACCOUNT · TAG {user.paddle}
             </span>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 26, margin: '6px 0 0', fontWeight: 800, textTransform: 'uppercase' }}>
-              Your Tag & Handle
+            <h2
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontSize: 26,
+                margin: '6px 0 0',
+                fontWeight: 800,
+                textTransform: 'uppercase',
+              }}
+            >
+              Your RAW1 Account
             </h2>
           </div>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -61,44 +83,63 @@ export function ProfileModal({
         </div>
 
         <div className="form-body">
-          <div>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', marginBottom: 8 }}>
-              Switch Bidder Tag (test live head-to-head bid wars!)
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              background: 'var(--surface-alt)',
+              border: '2.5px solid var(--border)',
+              padding: '12px 14px',
+            }}
+          >
+            <div>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                SIGNED IN AS
+              </div>
+              <div style={{ fontWeight: 800, fontSize: 15 }}>
+                {user.email} <span className="ledger-paddle" style={{ marginLeft: 8 }}>{user.paddle}</span>
+              </div>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {presets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`chip ${collector.id === p.id ? 'active' : ''}`}
-                  onClick={() => {
-                    onSave(p);
-                    onClose();
-                  }}
-                >
-                  <strong style={{ fontFamily: 'var(--font-mono)', marginRight: 6 }}>{p.paddle}</strong>
-                  {p.name}
-                </button>
-              ))}
-            </div>
+
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleLogoutClick}
+              style={{ fontSize: 11.5 }}
+            >
+              <LogOut size={14} />
+              <span>Sign Out</span>
+            </button>
           </div>
 
-          <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 14, borderTop: '2.5px dashed var(--ink)', paddingTop: 18 }}>
+          <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="form-grid-2">
               <div className="field">
                 <label htmlFor="p-name">Handle / Crew Name</label>
                 <input id="p-name" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="p-paddle">Tag Number</label>
-                <input id="p-paddle" value={paddle} onChange={(e) => setPaddle(e.target.value)} />
+                <label htmlFor="p-city">City</label>
+                <input id="p-city" value={city} onChange={(e) => setCity(e.target.value)} />
               </div>
             </div>
 
             <div className="field">
-              <label htmlFor="p-city">City</label>
-              <input id="p-city" value={city} onChange={(e) => setCity(e.target.value)} />
+              <label htmlFor="p-role">Account Role</label>
+              <select
+                id="p-role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'collector' | 'creator')}
+              >
+                <option value="collector">Collector (Bidding & Copping)</option>
+                <option value="creator">Creator / Artist (Dropping 1-of-1 Pieces)</option>
+              </select>
             </div>
+
+            {error && <div className="banner-notice live">{error}</div>}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8 }}>
               <button
@@ -112,9 +153,9 @@ export function ProfileModal({
                 <span>{resetting ? 'Resetting…' : 'Reset Demo Floor'}</span>
               </button>
 
-              <button type="submit" className="btn-primary">
+              <button type="submit" className="btn-primary" disabled={saving}>
                 <UserCheck size={15} />
-                <span>Lock In Tag</span>
+                <span>{saving ? 'Saving…' : 'Save Profile'}</span>
               </button>
             </div>
           </form>

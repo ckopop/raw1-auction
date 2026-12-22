@@ -130,16 +130,26 @@ export function CertificateModal({ lot, onClose }: CertificateModalProps) {
                 fontFamily: 'var(--font-mono)',
                 fontSize: 12,
                 fontWeight: 700,
-                color: 'var(--ink)',
+                color: '#0b0b0e',
                 background: 'var(--lime)',
-                border: '2.5px solid var(--ink)',
-                boxShadow: '3px 3px 0 var(--ink)',
+                border: '2.5px solid #0b0b0e',
+                boxShadow: '3px 3px 0 #0b0b0e',
                 padding: '7px 14px',
               }}
             >
               <ShieldCheck size={15} />
-              <span>STAMPED & VERIFIED · {lot.certificateId}</span>
+              <span>
+                STAMPED & VERIFIED · {lot.certificateId}
+                {lot.paymentStatus === 'paid' && lot.paymentProvider
+                  ? ` · PAID (${lot.paymentProvider.toUpperCase()})`
+                  : ''}
+              </span>
             </div>
+            {lot.paymentReference && (
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#45423d', marginTop: 10 }}>
+                PAYMENT REF: {lot.paymentReference}
+              </div>
+            )}
           </div>
         </div>
       </div>

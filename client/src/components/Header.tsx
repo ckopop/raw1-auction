@@ -2,6 +2,7 @@ import {
   Flame,
   Gavel,
   Heart,
+  LogIn,
   Moon,
   Plus,
   Radio,
@@ -10,13 +11,14 @@ import {
   UserCheck,
   Zap,
 } from 'lucide-react';
-import type { ActivityItem, CollectorProfile, NavView, ThemeMode } from '../types';
+import type { ActivityItem, NavView, ThemeMode, UserAccount } from '../types';
 
 interface HeaderProps {
   activeView: NavView;
   onChangeView: (view: NavView) => void;
-  collector: CollectorProfile;
+  user: UserAccount | null;
   onOpenProfile: () => void;
+  onOpenAuth: (tab?: 'login' | 'register', reason?: string) => void;
   onOpenConsign: () => void;
   liveFloorEnabled: boolean;
   onToggleLiveFloor: () => void;
@@ -27,13 +29,15 @@ interface HeaderProps {
   watchCount: number;
   outbidCount: number;
   activeBidCount: number;
+  pendingCheckoutCount: number;
 }
 
 export function Header({
   activeView,
   onChangeView,
-  collector,
+  user,
   onOpenProfile,
+  onOpenAuth,
   onOpenConsign,
   liveFloorEnabled,
   onToggleLiveFloor,
@@ -44,6 +48,7 @@ export function Header({
   watchCount,
   outbidCount,
   activeBidCount,
+  pendingCheckoutCount,
 }: HeaderProps) {
   const latest = activity[0];
 
@@ -141,7 +146,9 @@ export function Header({
             >
               <Gavel size={15} />
               <span>My Stash</span>
-              {outbidCount > 0 ? (
+              {pendingCheckoutCount > 0 ? (
+                <span className="nav-badge alert">{pendingCheckoutCount} pay</span>
+              ) : outbidCount > 0 ? (
                 <span className="nav-badge alert">{outbidCount} outbid!</span>
               ) : activeBidCount > 0 ? (
                 <span className="nav-badge">{activeBidCount}</span>
@@ -165,16 +172,27 @@ export function Header({
               <span>Drop a Piece</span>
             </button>
 
-            <button
-              type="button"
-              className="paddle-btn"
-              onClick={onOpenProfile}
-              title="Switch bidder tag or customize your handle"
-            >
-              <span className="paddle-chip">TAG {collector.paddle}</span>
-              <span>{collector.name}</span>
-              <UserCheck size={14} />
-            </button>
+            {user ? (
+              <button
+                type="button"
+                className="paddle-btn"
+                onClick={onOpenProfile}
+                title="Account settings, orders & sign out"
+              >
+                <span className="paddle-chip">TAG {user.paddle}</span>
+                <span>{user.name}</span>
+                <UserCheck size={14} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => onOpenAuth('login')}
+              >
+                <LogIn size={15} />
+                <span>Sign In / Join</span>
+              </button>
+            )}
           </div>
         </div>
       </header>

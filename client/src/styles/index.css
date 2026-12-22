@@ -2229,3 +2229,47 @@ img {
   color: #0b0b0e;
 }
 
+/* ---- Stripe & Paystack Gateway Cards ---- */
+.gateway-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.gateway-card {
+  background: var(--surface);
+  border: 2.5px solid var(--border);
+  box-shadow: 3px 3px 0 #000;
+  padding: 14px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.gateway-card:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 #000;
+}
+
+.gateway-card.selected.paystack {
+  background: #0ba4db;
+  color: #0b0b0e;
+  border-color: #0b0b0e;
+  box-shadow: 5px 5px 0 var(--lime);
+}
+
+.gateway-card.selected.stripe {
+  background: #635bff;
+  color: #fff;
+  border-color: #0b0b0e;
+  box-shadow: 5px 5px 0 var(--yellow);
+}
+
+@media (max-width: 640px) {
+  .gateway-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

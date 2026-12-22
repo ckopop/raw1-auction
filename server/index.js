@@ -14,9 +14,37 @@ import {
   getNextMinimumBid,
   sanitizeLotForClient,
 } from './biddingEngine.js';
+import {
+  clearSessionCookie,
+  extractTokenFromRequest,
+  generateUniquePaddle,
+  hashPassword,
+  sanitizeUser,
+  setSessionCookie,
+  signSessionToken,
+  verifyPassword,
+  verifySessionToken,
+} from './auth.js';
+import {
+  calculateOrderTotals,
+  getPaymentConfig,
+  initPaystackCheckout,
+  initStripeCheckout,
+  verifyPaystackTransaction,
+  verifyStripeSession,
+} from './payments.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
+const ENV_PATH = path.join(ROOT_DIR, '.env');
+if (fs.existsSync(ENV_PATH) && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile(ENV_PATH);
+  } catch {
+    // ignore malformed .env
+  }
+}
+
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const PUBLIC_LOTS_DIR = path.join(ROOT_DIR, 'client', 'public');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -28,14 +56,39 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
 
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 if (fs.existsSync(PUBLIC_LOTS_DIR)) {
   app.use(express.static(PUBLIC_LOTS_DIR));
 }
 
-// Configure multer for real image uploads during piece consignment
+// ---- Auth Session Middleware ----
+function attachUser(req, _res, next) {
+  const token = extractTokenFromRequest(req);
+  if (token) {
+    const claims = verifySessionToken(token);
+    if (claims?.sub) {
+      const db = getDb();
+      const user = db.users.find((u) => u.id === claims.sub);
+      if (user) {
+        req.user = user;
+      }
+    }
+  }
+  next();
+}
+
+function requireAuth(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Sign in or create a RAW1 account to continue.' });
+  }
+  next();
+}
+
+app.use(attachUser);
+
+// Configure multer for real image uploads during piece drop
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
@@ -57,7 +110,7 @@ const upload = multer({
   },
 });
 
-// ---- Server-Sent Events (SSE) for real-time bidding ----
+// ---- Server-Sent Events (SSE) for real-time bidding & chat ----
 const sseClients = new Set();
 
 function broadcast(eventName, payload) {
@@ -95,6 +148,38 @@ app.get('/api/stream', (req, res) => {
   });
 });
 
+// ---- Order Helper ----
+function ensurePendingOrderForWonLot(db, lot, buyerId) {
+  const existing = db.orders.find((o) => o.lotId === lot.id && o.buyerId === buyerId);
+  if (existing) return existing;
+
+  const buyer = db.users.find((u) => u.id === buyerId);
+  const totals = calculateOrderTotals(lot.currentBid);
+  const order = {
+    id: `ord-${crypto.randomUUID().slice(0, 8)}`,
+    lotId: lot.id,
+    lotNumber: lot.lotNumber,
+    lotTitle: lot.title,
+    lotImageUrl: lot.imageUrl,
+    certificateId: lot.certificateId,
+    buyerId,
+    buyerName: buyer?.name || lot.bids[lot.bids.length - 1]?.bidderName || 'Collector',
+    buyerEmail: buyer?.email || '',
+    buyerPaddle: buyer?.paddle || lot.bids[lot.bids.length - 1]?.paddle || '#000',
+    ...totals,
+    status: 'pending_payment',
+    provider: null,
+    mode: null,
+    reference: null,
+    shippingAddress: null,
+    createdAt: Date.now(),
+    paidAt: null,
+  };
+  db.orders.unshift(order);
+  lot.paymentStatus = 'pending_payment';
+  return order;
+}
+
 // ---- Live Floor Room Simulation (toggleable) ----
 let liveFloorEnabled = false;
 let liveFloorTimer = null;
@@ -106,11 +191,9 @@ function simulateRivalBidOnLot(lot) {
   const rival = eligible[Math.floor(Math.random() * eligible.length)];
   const nextMin = getNextMinimumBid(lot);
   const inc = getMinIncrement(nextMin);
-  // Sometimes rival places a bold +1 step jump
   const jump = Math.random() < 0.28 ? inc : 0;
   const amount = nextMin + jump;
 
-  // Keep rival bids below Buy Now price so they don't accidentally surpass it
   if (lot.buyNowPrice && amount >= lot.buyNowPrice) {
     return null;
   }
@@ -135,7 +218,7 @@ function simulateRivalBidOnLot(lot) {
     paddle: lastBid.paddle,
     bidderName: lastBid.bidderName,
     amount: lastBid.amount,
-    message: `${lastBid.paddle} (${lastBid.bidderName}) bid $${lastBid.amount.toLocaleString()} on ${lot.lotNumber} · ${lot.title}`,
+    message: `TAG ${lastBid.paddle} (${lastBid.bidderName}) bid $${lastBid.amount.toLocaleString()} on ${lot.lotNumber} · ${lot.title}`,
     timestamp: Date.now(),
   };
 
@@ -168,7 +251,6 @@ function scheduleLiveFloorTick() {
       const target = liveLots[Math.floor(Math.random() * liveLots.length)];
       simulateRivalBidOnLot(target);
 
-      // Occasionally drop realistic street-crowd chat hype on a live lot
       if (Math.random() < 0.55) {
         const speaker = RIVAL_COLLECTORS[Math.floor(Math.random() * RIVAL_COLLECTORS.length)];
         const line = CROWD_HYPE_LINES[Math.floor(Math.random() * CROWD_HYPE_LINES.length)];
@@ -206,6 +288,10 @@ setInterval(() => {
       changed = true;
 
       const winner = lot.bids.length > 0 ? lot.bids[lot.bids.length - 1] : null;
+      if (lot.status === 'sold' && winner) {
+        ensurePendingOrderForWonLot(db, lot, winner.bidderId);
+      }
+
       const activityEntry = {
         id: `act-${crypto.randomUUID().slice(0, 8)}`,
         type: 'settled',
@@ -217,7 +303,7 @@ setInterval(() => {
         amount: lot.currentBid,
         message:
           lot.status === 'sold'
-            ? `SOLD! ${lot.lotNumber} · ${lot.title} hammered at $${lot.currentBid.toLocaleString()} to ${winner.paddle}`
+            ? `COPPED! ${lot.lotNumber} · ${lot.title} hammered at $${lot.currentBid.toLocaleString()} to TAG ${winner.paddle}`
             : `CLOSED · ${lot.lotNumber} · ${lot.title} closed without meeting reserve`,
         timestamp: now,
       };
@@ -234,20 +320,258 @@ setInterval(() => {
   if (changed) saveDb();
 }, 4000);
 
-// ---- REST API Routes ----
+// ================================================================
+// AUTHENTICATION ROUTES
+// ================================================================
 
-app.get('/api/meta', (_req, res) => {
+app.get('/api/auth/me', (req, res) => {
+  res.json({ user: sanitizeUser(req.user || null) });
+});
+
+app.post('/api/auth/register', (req, res) => {
+  const db = getDb();
+  const { email, password, name, city, role } = req.body || {};
+
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanName = String(name || '').trim();
+  const cleanPassword = String(password || '');
+
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  if (cleanPassword.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+  if (!cleanName || cleanName.length < 2) {
+    return res.status(400).json({ error: 'Pick a handle or display name (min 2 chars).' });
+  }
+  if (db.users.some((u) => u.email === cleanEmail)) {
+    return res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
+  }
+
+  const formattedHandle = cleanName.startsWith('@') ? cleanName : `@${cleanName.replace(/\s+/g, '').toLowerCase()}`;
+  const newUser = {
+    id: `usr-${crypto.randomUUID().slice(0, 10)}`,
+    email: cleanEmail,
+    passwordHash: hashPassword(cleanPassword),
+    name: formattedHandle,
+    paddle: generateUniquePaddle(db.users),
+    city: String(city || 'London').trim() || 'London',
+    role: role === 'creator' ? 'creator' : 'collector',
+    createdAt: Date.now(),
+  };
+
+  db.users.push(newUser);
+  saveDb();
+
+  const token = signSessionToken(newUser);
+  setSessionCookie(res, token);
+
+  res.status(201).json({ user: sanitizeUser(newUser), token });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const db = getDb();
+  const { email, password } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPassword = String(password || '');
+
+  const user = db.users.find((u) => u.email === cleanEmail);
+  if (!user || !verifyPassword(cleanPassword, user.passwordHash)) {
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  }
+
+  const token = signSessionToken(user);
+  setSessionCookie(res, token);
+  res.json({ user: sanitizeUser(user), token });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.patch('/api/auth/me', requireAuth, (req, res) => {
+  const db = getDb();
+  const user = db.users.find((u) => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'Account not found.' });
+
+  const { name, city, role } = req.body || {};
+  if (name && String(name).trim().length >= 2) {
+    user.name = String(name).trim().slice(0, 32);
+  }
+  if (city && String(city).trim()) {
+    user.city = String(city).trim().slice(0, 40);
+  }
+  if (role === 'creator' || role === 'collector') {
+    user.role = role;
+  }
+
+  saveDb();
+  res.json({ user: sanitizeUser(user) });
+});
+
+// ================================================================
+// STRIPE & PAYSTACK CHECKOUT ROUTES
+// ================================================================
+
+app.get('/api/orders', requireAuth, (req, res) => {
+  const db = getDb();
+  // Ensure every won lot by this user has an order record
+  let created = false;
+  for (const lot of db.lots) {
+    const last = lot.bids[lot.bids.length - 1];
+    if (lot.status === 'sold' && last && last.bidderId === req.user.id) {
+      const exists = db.orders.some((o) => o.lotId === lot.id && o.buyerId === req.user.id);
+      if (!exists) {
+        ensurePendingOrderForWonLot(db, lot, req.user.id);
+        created = true;
+      }
+    }
+  }
+  if (created) saveDb();
+
+  const myOrders = db.orders.filter((o) => o.buyerId === req.user.id);
+  res.json({ orders: myOrders, paymentConfig: getPaymentConfig() });
+});
+
+app.post('/api/orders/checkout', requireAuth, async (req, res) => {
+  try {
+    const db = getDb();
+    const { lotId, provider, shippingAddress } = req.body || {};
+    const cleanProvider = provider === 'paystack' ? 'paystack' : 'stripe';
+
+    const lot = db.lots.find((l) => l.id === lotId);
+    if (!lot) return res.status(404).json({ error: 'Drop not found.' });
+    if (lot.status !== 'sold') {
+      return res.status(400).json({ error: 'Checkout is only available after winning or Insta-Copping a drop.' });
+    }
+    const winner = lot.bids[lot.bids.length - 1];
+    if (!winner || winner.bidderId !== req.user.id) {
+      return res.status(403).json({ error: 'Only the winning bidder can check out this 1-of-1 piece.' });
+    }
+
+    const order = ensurePendingOrderForWonLot(db, lot, req.user.id);
+    if (order.status === 'paid') {
+      return res.status(400).json({ error: 'This drop has already been paid for.' });
+    }
+
+    if (shippingAddress && typeof shippingAddress === 'object') {
+      order.shippingAddress = {
+        fullName: String(shippingAddress.fullName || req.user.name).trim(),
+        line1: String(shippingAddress.line1 || '').trim(),
+        city: String(shippingAddress.city || req.user.city).trim(),
+        country: String(shippingAddress.country || '').trim(),
+        phone: String(shippingAddress.phone || '').trim(),
+      };
+    }
+
+    const originUrl =
+      process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+
+    const payment =
+      cleanProvider === 'paystack'
+        ? await initPaystackCheckout({ order, lot, user: req.user, originUrl })
+        : await initStripeCheckout({ order, lot, user: req.user, originUrl });
+
+    order.provider = cleanProvider;
+    order.mode = payment.mode;
+    order.reference = payment.reference;
+    saveDb();
+
+    res.json({ order, payment });
+  } catch (err) {
+    res.status(400).json({ error: err?.message || 'Unable to start checkout.' });
+  }
+});
+
+app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
+  try {
+    const db = getDb();
+    const order = db.orders.find((o) => o.id === req.params.id && o.buyerId === req.user.id);
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+    const lot = db.lots.find((l) => l.id === order.lotId);
+    if (!lot) return res.status(404).json({ error: 'Associated drop not found.' });
+
+    if (order.status === 'paid') {
+      return res.json({ order, lot: sanitizeLotForClient(lot, req.user.id) });
+    }
+
+    const provider = req.body?.provider || order.provider || 'stripe';
+    const ref = req.body?.reference || req.body?.sessionId || order.reference;
+
+    const verification =
+      provider === 'paystack'
+        ? await verifyPaystackTransaction(ref)
+        : await verifyStripeSession(ref);
+
+    if (!verification.verified) {
+      return res.status(400).json({ error: 'Payment has not been completed yet.' });
+    }
+
+    const now = Date.now();
+    order.status = 'paid';
+    order.provider = provider;
+    order.mode = verification.mode;
+    order.reference = verification.reference || ref;
+    order.paymentChannel = String(req.body?.channel || (provider === 'paystack' ? 'Paystack Card / Transfer' : 'Stripe Card'));
+    order.paidAt = now;
+
+    lot.paymentStatus = 'paid';
+    lot.paymentProvider = provider;
+    lot.paymentReference = order.reference;
+    lot.paidAt = now;
+
+    const activityEntry = {
+      id: `act-${crypto.randomUUID().slice(0, 8)}`,
+      type: 'settled',
+      lotId: lot.id,
+      lotNumber: lot.lotNumber,
+      lotTitle: lot.title,
+      paddle: req.user.paddle,
+      bidderName: req.user.name,
+      amount: order.totalUsd,
+      message: `VERIFIED PAID (${provider.toUpperCase()}) · ${lot.lotNumber} locked by ${req.user.name}`,
+      timestamp: now,
+    };
+    pushActivity(activityEntry);
+    saveDb();
+
+    broadcast('order_paid', {
+      orderId: order.id,
+      lot: sanitizeLotForClient(lot),
+      buyerId: req.user.id,
+      activity: activityEntry,
+    });
+
+    res.json({
+      order,
+      lot: sanitizeLotForClient(lot, req.user.id),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err?.message || 'Payment verification failed.' });
+  }
+});
+
+// ================================================================
+// AUCTION CATALOGUE & LIVE BIDDING ROUTES
+// ================================================================
+
+app.get('/api/meta', (req, res) => {
   res.json({
     categories: CATEGORIES,
     liveFloorEnabled,
+    paymentConfig: getPaymentConfig(),
+    user: sanitizeUser(req.user || null),
     serverTime: Date.now(),
   });
 });
 
 app.get('/api/lots', (req, res) => {
   const db = getDb();
-  const { category, status, q, sort, collectorId } = req.query;
-  const cid = typeof collectorId === 'string' ? collectorId : '';
+  const { category, status, q, sort } = req.query;
+  const cid = req.user?.id || '';
 
   let list = db.lots.map((l) => sanitizeLotForClient(l, cid));
 
@@ -292,7 +616,6 @@ app.get('/api/lots', (req, res) => {
   } else if (sort === 'newest') {
     list.sort((a, b) => b.startTime - a.startTime);
   } else {
-    // Curated default: featured first, then live ending soonest, then archive
     list.sort((a, b) => {
       if (a.featured && !b.featured) return -1;
       if (!a.featured && b.featured) return 1;
@@ -314,11 +637,11 @@ app.get('/api/lots/:id', (req, res) => {
   const db = getDb();
   const lot = db.lots.find((l) => l.id === req.params.id);
   if (!lot) return res.status(404).json({ error: 'Lot not found.' });
-  const cid = typeof req.query.collectorId === 'string' ? req.query.collectorId : '';
+  const cid = req.user?.id || '';
   res.json({ lot: sanitizeLotForClient(lot, cid), serverTime: Date.now() });
 });
 
-app.post('/api/lots', upload.single('image'), (req, res) => {
+app.post('/api/lots', requireAuth, upload.single('image'), (req, res) => {
   const db = getDb();
   const body = req.body || {};
 
@@ -371,7 +694,7 @@ app.post('/api/lots', upload.single('image'), (req, res) => {
   }
   provenanceList.push({
     year: '2026',
-    event: `Verified & dropped directly on RAW1 // 1OF1 Floor (${body.consignorName || 'Independent Creator'})`,
+    event: `Verified & dropped directly on RAW1 // 1OF1 Floor (${req.user.name})`,
   });
 
   const newLot = {
@@ -379,7 +702,7 @@ app.post('/api/lots', upload.single('image'), (req, res) => {
     lotNumber: `DROP ${padded}`,
     title,
     creator,
-    origin: String(body.origin || 'East London / Lagos').trim(),
+    origin: String(body.origin || req.user.city || 'East London / Lagos').trim(),
     year: String(body.year || '2026').trim(),
     category,
     edition: String(body.edition || '1 OF 1 — NO COPIES').trim(),
@@ -404,9 +727,9 @@ app.post('/api/lots', upload.single('image'), (req, res) => {
     endTime: now + durationMinutes * 60 * 1000,
     extensionsCount: 0,
     status: 'live',
-    consignorId: String(body.consignorId || 'collector-you'),
-    consignorName: String(body.consignorName || 'Private Collector'),
-    watchers: [String(body.consignorId || 'collector-you')],
+    consignorId: req.user.id,
+    consignorName: req.user.name,
+    watchers: [req.user.id],
     reactions: { fire: 1, grail: 0, cop: 0, crown: 0 },
     comments: [],
     proxyBids: {},
@@ -430,26 +753,23 @@ app.post('/api/lots', upload.single('image'), (req, res) => {
   pushActivity(activityEntry);
   saveDb();
 
-  const sanitized = sanitizeLotForClient(newLot, newLot.consignorId);
+  const sanitized = sanitizeLotForClient(newLot, req.user.id);
   broadcast('lot_created', { lot: sanitized, activity: activityEntry });
 
   res.status(201).json({ lot: sanitized });
 });
 
-app.post('/api/lots/:id/bids', (req, res) => {
+app.post('/api/lots/:id/bids', requireAuth, (req, res) => {
   const db = getDb();
   const lot = db.lots.find((l) => l.id === req.params.id);
   if (!lot) return res.status(404).json({ error: 'Lot not found.' });
 
-  const { bidderId, bidderName, paddle, amount, mode } = req.body || {};
-  if (!bidderId || !bidderName || !paddle) {
-    return res.status(400).json({ error: 'Missing collector paddle details.' });
-  }
+  const { amount, mode } = req.body || {};
 
   const result = executeBid(lot, {
-    bidderId: String(bidderId),
-    bidderName: String(bidderName),
-    paddle: String(paddle),
+    bidderId: req.user.id,
+    bidderName: req.user.name,
+    paddle: req.user.paddle,
     amount,
     mode: mode === 'proxy' ? 'proxy' : 'manual',
   });
@@ -470,7 +790,7 @@ app.post('/api/lots/:id/bids', (req, res) => {
       paddle: lastBid.paddle,
       bidderName: lastBid.bidderName,
       amount: lastBid.amount,
-      message: `${lastBid.paddle} (${lastBid.bidderName}) bid $${lastBid.amount.toLocaleString()} on ${lot.lotNumber} · ${lot.title}`,
+      message: `TAG ${lastBid.paddle} (${lastBid.bidderName}) bid $${lastBid.amount.toLocaleString()} on ${lot.lotNumber} · ${lot.title}`,
       timestamp: Date.now(),
     };
     pushActivity(activityEntry);
@@ -490,32 +810,29 @@ app.post('/api/lots/:id/bids', (req, res) => {
   }
 
   res.json({
-    lot: sanitizeLotForClient(lot, String(bidderId)),
+    lot: sanitizeLotForClient(lot, req.user.id),
     extended: result.extended,
     callerWonLead: result.callerWonLead ?? true,
     statusMessage: result.statusMessage,
   });
 });
 
-app.post('/api/lots/:id/buy-now', (req, res) => {
+app.post('/api/lots/:id/buy-now', requireAuth, (req, res) => {
   const db = getDb();
   const lot = db.lots.find((l) => l.id === req.params.id);
   if (!lot) return res.status(404).json({ error: 'Lot not found.' });
 
-  const { bidderId, bidderName, paddle } = req.body || {};
-  if (!bidderId || !bidderName || !paddle) {
-    return res.status(400).json({ error: 'Missing collector paddle details.' });
-  }
-
   const result = executeBuyNow(lot, {
-    bidderId: String(bidderId),
-    bidderName: String(bidderName),
-    paddle: String(paddle),
+    bidderId: req.user.id,
+    bidderName: req.user.name,
+    paddle: req.user.paddle,
   });
 
   if (!result.ok) {
     return res.status(400).json({ error: result.error });
   }
+
+  const order = ensurePendingOrderForWonLot(db, lot, req.user.id);
 
   const activityEntry = {
     id: `act-${crypto.randomUUID().slice(0, 8)}`,
@@ -523,10 +840,10 @@ app.post('/api/lots/:id/buy-now', (req, res) => {
     lotId: lot.id,
     lotNumber: lot.lotNumber,
     lotTitle: lot.title,
-    paddle: String(paddle),
-    bidderName: String(bidderName),
+    paddle: req.user.paddle,
+    bidderName: req.user.name,
     amount: lot.currentBid,
-    message: `SOLD (Buy Now)! ${lot.lotNumber} · ${lot.title} acquired by ${paddle} for $${lot.currentBid.toLocaleString()}`,
+    message: `INSTA-COPPED! ${lot.lotNumber} · ${lot.title} locked by ${req.user.name} for $${lot.currentBid.toLocaleString()}`,
     timestamp: Date.now(),
   };
   pushActivity(activityEntry);
@@ -534,35 +851,33 @@ app.post('/api/lots/:id/buy-now', (req, res) => {
 
   broadcast('lot_settled', {
     lot: sanitizeLotForClient(lot),
-    winnerId: String(bidderId),
+    winnerId: req.user.id,
     outbidUserIds: result.outbidUserIds,
     activity: activityEntry,
   });
 
   res.json({
-    lot: sanitizeLotForClient(lot, String(bidderId)),
+    lot: sanitizeLotForClient(lot, req.user.id),
+    order,
     statusMessage: result.statusMessage,
   });
 });
 
-app.post('/api/lots/:id/watch', (req, res) => {
+app.post('/api/lots/:id/watch', requireAuth, (req, res) => {
   const db = getDb();
   const lot = db.lots.find((l) => l.id === req.params.id);
   if (!lot) return res.status(404).json({ error: 'Lot not found.' });
 
-  const collectorId = String(req.body?.collectorId || '');
-  if (!collectorId) return res.status(400).json({ error: 'collectorId is required.' });
-
   if (!Array.isArray(lot.watchers)) lot.watchers = [];
-  const idx = lot.watchers.indexOf(collectorId);
+  const idx = lot.watchers.indexOf(req.user.id);
   if (idx >= 0) {
     lot.watchers.splice(idx, 1);
   } else {
-    lot.watchers.push(collectorId);
+    lot.watchers.push(req.user.id);
   }
   saveDb();
 
-  res.json({ lot: sanitizeLotForClient(lot, collectorId) });
+  res.json({ lot: sanitizeLotForClient(lot, req.user.id) });
 });
 
 app.post('/api/lots/:id/simulate-bid', (req, res) => {
@@ -578,21 +893,19 @@ app.post('/api/lots/:id/simulate-bid', (req, res) => {
     return res.status(400).json({ error: 'No rival bid could be placed right now.' });
   }
 
-  const cid = String(req.body?.collectorId || '');
   res.json({
-    lot: sanitizeLotForClient(lot, cid),
+    lot: sanitizeLotForClient(lot, req.user?.id || ''),
     rival: outcome.rival,
     extended: outcome.result.extended,
   });
 });
 
-app.post('/api/lots/:id/chat', (req, res) => {
+app.post('/api/lots/:id/chat', requireAuth, (req, res) => {
   const db = getDb();
   const lot = db.lots.find((l) => l.id === req.params.id);
   if (!lot) return res.status(404).json({ error: 'Lot not found.' });
 
-  const { senderId, senderName, paddle, text } = req.body || {};
-  const cleanText = String(text || '').trim().slice(0, 240);
+  const cleanText = String(req.body?.text || '').trim().slice(0, 240);
   if (!cleanText) {
     return res.status(400).json({ error: 'Message cannot be empty.' });
   }
@@ -600,9 +913,9 @@ app.post('/api/lots/:id/chat', (req, res) => {
   if (!Array.isArray(lot.comments)) lot.comments = [];
   const comment = {
     id: `c-${crypto.randomUUID().slice(0, 8)}`,
-    senderId: String(senderId || 'guest'),
-    senderName: String(senderName || '@guest'),
-    paddle: String(paddle || '#000'),
+    senderId: req.user.id,
+    senderName: req.user.name,
+    paddle: req.user.paddle,
     text: cleanText,
     timestamp: Date.now(),
   };
@@ -637,8 +950,8 @@ app.post('/api/lots/:id/react', (req, res) => {
     reaction,
     count: lot.reactions[reaction],
     reactions: lot.reactions,
-    paddle: String(req.body?.paddle || '#000'),
-    senderName: String(req.body?.senderName || '@collector'),
+    paddle: req.user?.paddle || '#000',
+    senderName: req.user?.name || '@guest',
   };
 
   broadcast('reaction', payload);
@@ -677,7 +990,6 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
-// Multer & general error handler
 app.use((err, _req, res, _next) => {
   res.status(400).json({ error: err?.message || 'Unexpected server error.' });
 });

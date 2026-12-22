@@ -4,8 +4,10 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  CreditCard,
   Gavel,
   Heart,
+  LogIn,
   MessageSquare,
   Send,
   ShieldCheck,
@@ -16,7 +18,7 @@ import {
   Zap,
   ZoomIn,
 } from 'lucide-react';
-import type { CollectorProfile, Lot, ReactionKey } from '../types';
+import type { Lot, ReactionKey, UserAccount } from '../types';
 import {
   formatCountdown,
   formatCurrency,
@@ -26,14 +28,16 @@ import {
 interface LotRoomModalProps {
   lot: Lot;
   now: number;
-  collector: CollectorProfile;
+  collector: UserAccount | null;
   onClose: () => void;
+  onRequireAuth: (reason: string) => void;
   onSubmitBid: (lotId: string, amount: number, mode: 'manual' | 'proxy') => Promise<void>;
   onBuyNow: (lotId: string) => Promise<void>;
   onToggleWatch: (lotId: string) => void;
   onSimulateRival: (lotId: string) => Promise<void>;
   onSendChat: (lotId: string, text: string) => Promise<void>;
   onSendReaction: (lotId: string, reaction: ReactionKey) => Promise<void>;
+  onOpenCheckout: (lot: Lot) => void;
   onOpenCertificate: (lot: Lot) => void;
 }
 
@@ -49,12 +53,14 @@ export function LotRoomModal({
   now,
   collector,
   onClose,
+  onRequireAuth,
   onSubmitBid,
   onBuyNow,
   onToggleWatch,
   onSimulateRival,
   onSendChat,
   onSendReaction,
+  onOpenCheckout,
   onOpenCertificate,
 }: LotRoomModalProps) {
   const [mode, setMode] = useState<'manual' | 'proxy'>('manual');
@@ -69,10 +75,11 @@ export function LotRoomModal({
   const [floatingPops, setFloatingPops] = useState<{ id: string; emoji: string; left: number }[]>([]);
 
   const countdown = formatCountdown(lot.endTime, now);
-  const isLeading = lot.leadingBidderId === collector.id;
-  const hasBid = lot.bids.some((b) => b.bidderId === collector.id);
+  const isLeading = Boolean(collector && lot.leadingBidderId === collector.id);
+  const hasBid = Boolean(collector && lot.bids.some((b) => b.bidderId === collector.id));
   const isOutbid = lot.status === 'live' && hasBid && !isLeading;
   const isWinner = lot.status === 'sold' && isLeading;
+  const isPaid = lot.paymentStatus === 'paid';
 
   useEffect(() => {
     const parsed = Number(bidAmount);
@@ -99,6 +106,10 @@ export function LotRoomModal({
 
   async function handlePlaceBid(e: React.FormEvent) {
     e.preventDefault();
+    if (!collector) {
+      onRequireAuth(`Sign in or create a RAW1 account to drop a bid on ${lot.lotNumber}.`);
+      return;
+    }
     setError(null);
     const num = Math.round(Number(bidAmount));
     if (!Number.isFinite(num) || num <= 0) {
@@ -116,6 +127,10 @@ export function LotRoomModal({
   }
 
   async function handleBuyNowClick() {
+    if (!collector) {
+      onRequireAuth(`Sign in to Insta-Cop ${lot.lotNumber} and check out via Stripe or Paystack.`);
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
@@ -151,6 +166,10 @@ export function LotRoomModal({
 
   async function handleChatSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!collector) {
+      onRequireAuth('Sign in to drop a message in the live floor chat.');
+      return;
+    }
     const clean = chatText.trim();
     if (!clean) return;
     setSendingChat(true);
@@ -352,28 +371,40 @@ export function LotRoomModal({
                 </div>
               </div>
 
-              {isWinner && (
+              {isWinner && collector && (
                 <div className="banner-notice emerald">
                   <Award size={18} style={{ flexShrink: 0 }} />
                   <div style={{ flex: 1 }}>
                     <strong>BIG W, TAG {collector.paddle}!</strong> You locked down this 1-of-1 piece for{' '}
                     {formatCurrency(lot.currentBid)}.
-                    <div style={{ marginTop: 10 }}>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        style={{ padding: '7px 14px', fontSize: 12 }}
-                        onClick={() => onOpenCertificate(lot)}
-                      >
-                        <Award size={14} />
-                        <span>Open 1/1 COA Certificate</span>
-                      </button>
+                    <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {!isPaid ? (
+                        <button
+                          type="button"
+                          className="btn-bronze"
+                          style={{ padding: '8px 14px', fontSize: 12 }}
+                          onClick={() => onOpenCheckout(lot)}
+                        >
+                          <CreditCard size={14} />
+                          <span>Complete Checkout (Stripe / Paystack)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style={{ padding: '7px 14px', fontSize: 12 }}
+                          onClick={() => onOpenCertificate(lot)}
+                        >
+                          <Award size={14} />
+                          <span>PAID ({lot.paymentProvider?.toUpperCase()}) · Open 1/1 COA</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               )}
 
-              {lot.status === 'live' && isLeading && (
+              {lot.status === 'live' && isLeading && collector && (
                 <div className="banner-notice emerald">
                   <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div>
@@ -387,6 +418,23 @@ export function LotRoomModal({
                       <span> Turn on Auto-Bid below if you want the floor to defend you automatically.</span>
                     )}
                   </div>
+                </div>
+              )}
+
+              {lot.status === 'live' && !collector && (
+                <div className="banner-notice amber">
+                  <LogIn size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div style={{ flex: 1 }}>
+                    <strong>Sign in to drop bids, activate Auto-Bid, or Insta-Cop.</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ padding: '6px 12px', fontSize: 11.5 }}
+                    onClick={() => onRequireAuth(`Sign in or create an account to bid on ${lot.lotNumber}.`)}
+                  >
+                    Sign In
+                  </button>
                 </div>
               )}
 
@@ -422,7 +470,7 @@ export function LotRoomModal({
 
                   <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
                     {mode === 'manual'
-                      ? `Drop a live bid as TAG ${collector.paddle}. Step increment: ${formatCurrency(lot.minIncrement)}.`
+                      ? `Drop a live bid${collector ? ` as TAG ${collector.paddle}` : ''}. Step increment: ${formatCurrency(lot.minIncrement)}.`
                       : `Set your secret max budget — we automatically outbid rivals by the lowest step up to your ceiling.`}
                   </p>
 
@@ -603,7 +651,7 @@ export function LotRoomModal({
                 ) : (
                   <div className="ledger-list">
                     {orderedBids.map((b, idx) => {
-                      const mine = b.bidderId === collector.id;
+                      const mine = Boolean(collector && b.bidderId === collector.id);
                       return (
                         <div key={b.id} className={`ledger-row ${mine ? 'mine' : ''}`}>
                           <div>
@@ -651,7 +699,7 @@ export function LotRoomModal({
                       </div>
                     ) : (
                       comments.map((c) => {
-                        const mine = c.senderId === collector.id;
+                        const mine = Boolean(collector && c.senderId === collector.id);
                         return (
                           <div key={c.id} className={`chat-bubble ${mine ? 'mine' : ''}`}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -676,7 +724,11 @@ export function LotRoomModal({
                     <input
                       type="text"
                       maxLength={240}
-                      placeholder={`Talk to the floor as ${collector.name}…`}
+                      placeholder={
+                        collector
+                          ? `Talk to the floor as ${collector.name}…`
+                          : 'Sign in to chat with the floor…'
+                      }
                       value={chatText}
                       onChange={(e) => setChatText(e.target.value)}
                     />

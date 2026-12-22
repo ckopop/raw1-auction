@@ -1,6 +1,7 @@
 node_modules/
 dist/
 server/data/db.json
+server/data/.session-secret
 server/uploads/*
 !server/uploads/.gitkeep
 .DS_Store

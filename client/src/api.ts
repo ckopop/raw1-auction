@@ -1,4 +1,16 @@
-import type { ActivityItem, ChatComment, Lot, LotReactions, ReactionKey, SortOption, StatusFilter } from './types';
+import type {
+  ActivityItem,
+  ChatComment,
+  Lot,
+  LotReactions,
+  OrderRecord,
+  PaymentConfig,
+  ReactionKey,
+  ShippingAddress,
+  SortOption,
+  StatusFilter,
+  UserAccount,
+} from './types';
 
 async function handleJson<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
@@ -8,9 +20,113 @@ async function handleJson<T>(res: Response): Promise<T> {
   return data as T;
 }
 
+function apiFetch(url: string, init: RequestInit = {}) {
+  return fetch(url, {
+    credentials: 'include',
+    ...init,
+  });
+}
+
+// ---- Auth ----
+export async function fetchCurrentUser() {
+  const res = await apiFetch('/api/auth/me');
+  return handleJson<{ user: UserAccount | null }>(res);
+}
+
+export async function registerAccount(payload: {
+  email: string;
+  password: string;
+  name: string;
+  city: string;
+  role: 'collector' | 'creator';
+}) {
+  const res = await apiFetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ user: UserAccount; token: string }>(res);
+}
+
+export async function loginAccount(payload: { email: string; password: string }) {
+  const res = await apiFetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ user: UserAccount; token: string }>(res);
+}
+
+export async function logoutAccount() {
+  const res = await apiFetch('/api/auth/logout', { method: 'POST' });
+  return handleJson<{ ok: boolean }>(res);
+}
+
+export async function updateAccountProfile(payload: {
+  name?: string;
+  city?: string;
+  role?: 'collector' | 'creator';
+}) {
+  const res = await apiFetch('/api/auth/me', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ user: UserAccount }>(res);
+}
+
+// ---- Orders & Stripe / Paystack Checkout ----
+export async function fetchMyOrders() {
+  const res = await apiFetch('/api/orders');
+  return handleJson<{ orders: OrderRecord[]; paymentConfig: PaymentConfig }>(res);
+}
+
+export async function startOrderCheckout(payload: {
+  lotId: string;
+  provider: 'stripe' | 'paystack';
+  shippingAddress: ShippingAddress;
+}) {
+  const res = await apiFetch('/api/orders/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{
+    order: OrderRecord;
+    payment: {
+      mode: 'live' | 'sandbox';
+      provider: 'stripe' | 'paystack';
+      reference: string;
+      checkoutUrl: string | null;
+      amountUsd: number;
+      amountNgn?: number;
+      currency: string;
+    };
+  }>(res);
+}
+
+export async function confirmOrderPayment(
+  orderId: string,
+  payload: { provider: 'stripe' | 'paystack'; reference?: string; sessionId?: string; channel?: string }
+) {
+  const res = await apiFetch(`/api/orders/${encodeURIComponent(orderId)}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ order: OrderRecord; lot: Lot }>(res);
+}
+
+// ---- Catalogue & Live Floor ----
 export async function fetchMeta() {
-  const res = await fetch('/api/meta');
-  return handleJson<{ categories: string[]; liveFloorEnabled: boolean; serverTime: number }>(res);
+  const res = await apiFetch('/api/meta');
+  return handleJson<{
+    categories: string[];
+    liveFloorEnabled: boolean;
+    paymentConfig: PaymentConfig;
+    user: UserAccount | null;
+    serverTime: number;
+  }>(res);
 }
 
 export async function fetchLots(params: {
@@ -18,36 +134,27 @@ export async function fetchLots(params: {
   status?: StatusFilter;
   q?: string;
   sort?: SortOption;
-  collectorId?: string;
 }) {
   const sp = new URLSearchParams();
   if (params.category && params.category !== 'All') sp.set('category', params.category);
   if (params.status && params.status !== 'all') sp.set('status', params.status);
   if (params.q && params.q.trim()) sp.set('q', params.q.trim());
   if (params.sort && params.sort !== 'curated') sp.set('sort', params.sort);
-  if (params.collectorId) sp.set('collectorId', params.collectorId);
 
-  const res = await fetch(`/api/lots?${sp.toString()}`);
+  const res = await apiFetch(`/api/lots?${sp.toString()}`);
   return handleJson<{ lots: Lot[]; totalCount: number; liveCount: number; serverTime: number }>(res);
 }
 
-export async function fetchLot(id: string, collectorId?: string) {
-  const q = collectorId ? `?collectorId=${encodeURIComponent(collectorId)}` : '';
-  const res = await fetch(`/api/lots/${encodeURIComponent(id)}${q}`);
+export async function fetchLot(id: string) {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(id)}`);
   return handleJson<{ lot: Lot; serverTime: number }>(res);
 }
 
 export async function placeBid(
   lotId: string,
-  payload: {
-    bidderId: string;
-    bidderName: string;
-    paddle: string;
-    amount: number;
-    mode: 'manual' | 'proxy';
-  }
+  payload: { amount: number; mode: 'manual' | 'proxy' }
 ) {
-  const res = await fetch(`/api/lots/${encodeURIComponent(lotId)}/bids`, {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/bids`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -60,32 +167,29 @@ export async function placeBid(
   }>(res);
 }
 
-export async function executeBuyNow(
-  lotId: string,
-  payload: { bidderId: string; bidderName: string; paddle: string }
-) {
-  const res = await fetch(`/api/lots/${encodeURIComponent(lotId)}/buy-now`, {
+export async function executeBuyNow(lotId: string) {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/buy-now`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({}),
   });
-  return handleJson<{ lot: Lot; statusMessage: string }>(res);
+  return handleJson<{ lot: Lot; order: OrderRecord; statusMessage: string }>(res);
 }
 
-export async function toggleWatchLot(lotId: string, collectorId: string) {
-  const res = await fetch(`/api/lots/${encodeURIComponent(lotId)}/watch`, {
+export async function toggleWatchLot(lotId: string) {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/watch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ collectorId }),
+    body: JSON.stringify({}),
   });
   return handleJson<{ lot: Lot }>(res);
 }
 
-export async function simulateRivalBid(lotId: string, collectorId: string) {
-  const res = await fetch(`/api/lots/${encodeURIComponent(lotId)}/simulate-bid`, {
+export async function simulateRivalBid(lotId: string) {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/simulate-bid`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ collectorId }),
+    body: JSON.stringify({}),
   });
   return handleJson<{
     lot: Lot;
@@ -95,7 +199,7 @@ export async function simulateRivalBid(lotId: string, collectorId: string) {
 }
 
 export async function consignNewLot(formData: FormData) {
-  const res = await fetch('/api/lots', {
+  const res = await apiFetch('/api/lots', {
     method: 'POST',
     body: formData,
   });
@@ -103,12 +207,12 @@ export async function consignNewLot(formData: FormData) {
 }
 
 export async function fetchActivity() {
-  const res = await fetch('/api/activity');
+  const res = await apiFetch('/api/activity');
   return handleJson<{ activity: ActivityItem[] }>(res);
 }
 
 export async function setLiveFloorMode(enabled: boolean) {
-  const res = await fetch('/api/floor-mode', {
+  const res = await apiFetch('/api/floor-mode', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled }),
@@ -117,30 +221,24 @@ export async function setLiveFloorMode(enabled: boolean) {
 }
 
 export async function resetDemoCatalogue() {
-  const res = await fetch('/api/reset-demo', { method: 'POST' });
+  const res = await apiFetch('/api/reset-demo', { method: 'POST' });
   return handleJson<{ ok: boolean; count: number }>(res);
 }
 
-export async function postRoomChat(
-  lotId: string,
-  payload: { senderId: string; senderName: string; paddle: string; text: string }
-) {
-  const res = await fetch(`/api/lots/${encodeURIComponent(lotId)}/chat`, {
+export async function postRoomChat(lotId: string, text: string) {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ text }),
   });
   return handleJson<{ comment: ChatComment }>(res);
 }
 
-export async function sendHypeReaction(
-  lotId: string,
-  payload: { reaction: ReactionKey; paddle: string; senderName: string }
-) {
-  const res = await fetch(`/api/lots/${encodeURIComponent(lotId)}/react`, {
+export async function sendHypeReaction(lotId: string, reaction: ReactionKey) {
+  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/react`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ reaction }),
   });
   return handleJson<{ lotId: string; reaction: ReactionKey; count: number; reactions: LotReactions }>(res);
 }
