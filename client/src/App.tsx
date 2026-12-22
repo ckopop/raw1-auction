@@ -290,7 +290,7 @@ export function App() {
           pushToast({
             tone: 'success',
             title: `YOU COPPED ${finalLot.lotNumber}!`,
-            detail: `Complete Stripe or Paystack checkout to unlock your 1/1 COA & shipping.`,
+            detail: `Complete Paystack checkout to unlock your 1/1 COA & shipping.`,
             lotId: finalLot.id,
           });
         }
@@ -532,7 +532,7 @@ export function App() {
 
   async function handleBuyNow(lotId: string) {
     if (!user) {
-      openAuthModal('login', 'Sign in to Insta-Cop this 1-of-1 piece and pay via Stripe or Paystack.');
+      openAuthModal('login', 'Sign in to Insta-Cop this 1-of-1 piece and pay via Paystack.');
       return;
     }
     const res = await executeBuyNow(lotId);
@@ -543,10 +543,10 @@ export function App() {
     pushToast({
       tone: 'success',
       title: `INSTA-COPPED · ${res.lot.lotNumber}!`,
-      detail: 'Complete Stripe or Paystack checkout to lock in shipping & 1/1 COA.',
+      detail: 'Complete Paystack checkout to lock in shipping & 1/1 COA.',
       lotId: res.lot.id,
     });
-    // Jump straight into Stripe / Paystack checkout!
+    // Jump straight into Paystack checkout!
     setActiveLotId(null);
     setCheckoutLot(res.lot);
   }
@@ -805,7 +805,7 @@ export function App() {
             setLots((prev) => prev.map((l) => (l.id === updatedLot.id ? updatedLot : l)));
             pushToast({
               tone: 'success',
-              title: `PAID VIA ${(order.provider || 'STRIPE').toUpperCase()}`,
+              title: `PAID VIA ${(order.provider || 'PAYSTACK').toUpperCase()}`,
               detail: `${updatedLot.lotNumber} settled (${order.reference}). 1/1 COA ready!`,
               lotId: updatedLot.id,
             });

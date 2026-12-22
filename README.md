@@ -5,7 +5,7 @@ A full-stack real-time auction platform for one-of-a-kind physical pieces — cu
 ## Features
 
 - **Real User Accounts & Auth** — Email/password registration and sign-in powered by `crypto.scrypt` salted password hashes + signed `HttpOnly` JWT-style session cookies, unique auto-assigned Bidder Tags (`#408`, `#719`, etc.), and protected bidding/drop/chat endpoints.
-- **Stripe + Paystack Dual Checkout** — Full settlement flow for won & Insta-Copped pieces supporting **Stripe** (USD global cards/Apple Pay) and **Paystack** (NGN cards, Bank Transfer, USSD). Works out-of-the-box in built-in sandbox mode, and switches automatically to live Stripe / Paystack REST APIs when `STRIPE_SECRET_KEY` or `PAYSTACK_SECRET_KEY` is added to `.env` (see `.env.example`).
+- **Paystack Checkout (Primary Gateway)** — Full settlement flow for won & Insta-Copped pieces powered by **Paystack** (Cards, Instant Bank Transfer, and USSD in NGN `₦` or USD). Works immediately in built-in test sandbox mode locally and switches automatically to live Paystack transactions when `PAYSTACK_SECRET_KEY` is added to `.env` (Stripe support stays ready in the backend whenever `ENABLE_STRIPE=true` + `STRIPE_SECRET_KEY` is configured later).
 - **Dark Warehouse & Poster Light Themes** — Neo-brutalist black borders, hard neon offset shadows, animated spray-paint marquee ticker, and one-click theme switching.
 - **Real-Time Bidding Engine (SSE)** — Live updates across tabs via Server-Sent Events (`/api/stream`), dynamic auction increment ladder, reserve-price tracking, and instant **Insta-Cop (Buy Now)**.
 - **Auto-Bid (Proxy) & 2-Minute Snipe Shield** — Confidential maximum auto-bidding that automatically defends your lead, plus automatic 2-minute anti-sniping extensions on late bids.

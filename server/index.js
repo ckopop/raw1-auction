@@ -439,7 +439,12 @@ app.post('/api/orders/checkout', requireAuth, async (req, res) => {
   try {
     const db = getDb();
     const { lotId, provider, shippingAddress } = req.body || {};
-    const cleanProvider = provider === 'paystack' ? 'paystack' : 'stripe';
+    const cfg = getPaymentConfig();
+    const cleanProvider = provider === 'stripe' && cfg.stripeEnabled ? 'stripe' : 'paystack';
+
+    if (provider === 'stripe' && !cfg.stripeEnabled) {
+      return res.status(400).json({ error: 'Paystack is currently the active checkout gateway.' });
+    }
 
     const lot = db.lots.find((l) => l.id === lotId);
     if (!lot) return res.status(404).json({ error: 'Drop not found.' });
@@ -498,7 +503,7 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
       return res.json({ order, lot: sanitizeLotForClient(lot, req.user.id) });
     }
 
-    const provider = req.body?.provider || order.provider || 'stripe';
+    const provider = req.body?.provider || order.provider || 'paystack';
     const ref = req.body?.reference || req.body?.sessionId || order.reference;
 
     const verification =

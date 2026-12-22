@@ -41,7 +41,7 @@ export function CollectorDashboard({
         <LogIn size={36} color="var(--lime)" style={{ margin: '0 auto 14px' }} />
         <h3>SIGN IN TO ACCESS {mode === 'watchlist' ? 'SAVED HEAT' : 'MY STASH'}</h3>
         <p style={{ maxWidth: 460, margin: '0 auto 22px', fontWeight: 600 }}>
-          Create your RAW1 account to claim a unique bidder tag, track bids, pay via Stripe or Paystack, and download verified 1/1 COAs.
+          Create your RAW1 account to claim a unique bidder tag, track bids, pay via Paystack, and download verified 1/1 COAs.
         </p>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="btn-primary" onClick={() => onOpenAuth('login')}>
@@ -209,7 +209,7 @@ export function CollectorDashboard({
                         onClick={() => onOpenCheckout(lot)}
                       >
                         <CreditCard size={15} />
-                        <span>Pay Now · Stripe / Paystack</span>
+                        <span>Pay Now · Paystack</span>
                       </button>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -219,7 +219,7 @@ export function CollectorDashboard({
                         >
                           <CheckCircle2 size={13} />
                           <span>
-                            PAID VIA {(matchingOrder?.provider || lot.paymentProvider || 'STRIPE').toUpperCase()} ·{' '}
+                            PAID VIA {(matchingOrder?.provider || lot.paymentProvider || 'PAYSTACK').toUpperCase()} ·{' '}
                             {formatCurrency(matchingOrder?.totalUsd || lot.currentBid)}
                           </span>
                         </div>

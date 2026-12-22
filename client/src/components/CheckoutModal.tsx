@@ -4,7 +4,6 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
-  Globe,
   Lock,
   ShieldCheck,
   Smartphone,
@@ -31,7 +30,6 @@ export function CheckoutModal({
   onOpenCertificate,
   onClose,
 }: CheckoutModalProps) {
-  const [provider, setProvider] = useState<'stripe' | 'paystack'>('paystack');
   const [paystackChannel, setPaystackChannel] = useState<'card' | 'transfer' | 'ussd'>('card');
 
   // Shipping address
@@ -43,10 +41,10 @@ export function CheckoutModal({
   );
   const [phone, setPhone] = useState('');
 
-  // Sandbox card inputs (used only when running local test mode without live keys)
-  const [cardNumber, setCardNumber] = useState('4242 4242 4242 4242');
+  // Sandbox card inputs (used only when PAYSTACK_SECRET_KEY is not configured in .env)
+  const [cardNumber, setCardNumber] = useState('4084 0840 8408 4081');
   const [cardExpiry, setCardExpiry] = useState('08 / 29');
-  const [cardCvc, setCardCvc] = useState('424');
+  const [cardCvc, setCardCvc] = useState('408');
 
   const [step, setStep] = useState<'shipping' | 'pay' | 'success'>('shipping');
   const [order, setOrder] = useState<OrderRecord | null>(null);
@@ -84,7 +82,7 @@ export function CheckoutModal({
     try {
       const res = await startOrderCheckout({
         lotId: lot.id,
-        provider,
+        provider: 'paystack',
         shippingAddress: {
           fullName: fullName.trim(),
           line1: line1.trim(),
@@ -96,7 +94,7 @@ export function CheckoutModal({
       setOrder(res.order);
       setPaymentSession(res.payment);
 
-      // If live Stripe or Paystack key is configured, redirect straight to hosted gateway
+      // If live PAYSTACK_SECRET_KEY is configured, redirect straight to Paystack Checkout
       if (res.payment.mode === 'live' && res.payment.checkoutUrl) {
         window.location.href = res.payment.checkoutUrl;
         return;
@@ -104,7 +102,7 @@ export function CheckoutModal({
 
       setStep('pay');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start checkout.');
+      setError(err instanceof Error ? err.message : 'Unable to start Paystack checkout.');
     } finally {
       setLoading(false);
     }
@@ -117,16 +115,14 @@ export function CheckoutModal({
     setLoading(true);
     try {
       const channelLabel =
-        provider === 'stripe'
-          ? `Stripe Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '4242'}`
-          : paystackChannel === 'transfer'
-            ? 'Paystack Instant Bank Transfer (NGN)'
-            : paystackChannel === 'ussd'
-              ? 'Paystack USSD (*737# / GTB / Access)'
-              : `Paystack Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '4081'}`;
+        paystackChannel === 'transfer'
+          ? 'Paystack Instant Bank Transfer (NGN)'
+          : paystackChannel === 'ussd'
+            ? 'Paystack USSD (*737# / GTB / Access)'
+            : `Paystack Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '4081'}`;
 
       const res = await confirmOrderPayment(order.id, {
-        provider,
+        provider: 'paystack',
         reference: paymentSession.reference,
         channel: channelLabel,
       });
@@ -136,13 +132,11 @@ export function CheckoutModal({
       setStep('success');
       onPaid(res.order, res.lot);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Payment confirmation failed.');
+      setError(err instanceof Error ? err.message : 'Paystack verification failed.');
     } finally {
       setLoading(false);
     }
   }
-
-  const isLiveMode = provider === 'stripe' ? paymentConfig.stripeLive : paymentConfig.paystackLive;
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
@@ -151,7 +145,7 @@ export function CheckoutModal({
           <div>
             <span className="eyebrow" style={{ background: '#0d0d0d', color: '#c8ff2e' }}>
               <Lock size={12} />
-              <span>SECURE 1/1 CHECKOUT</span>
+              <span>PAYSTACK 1/1 CHECKOUT</span>
             </span>
             <h2
               style={{
@@ -199,61 +193,32 @@ export function CheckoutModal({
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div className="metric-label">Total</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 19, fontWeight: 700 }}>
-                {formatCurrency(totalUsd)}
+              <div className="metric-label">Paystack Total</div>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 18, fontWeight: 700 }}>
+                {formatNgn(totalNgn)}
               </div>
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
-                ≈ {formatNgn(totalNgn)}
+                {formatCurrency(totalUsd)} USD
               </div>
             </div>
           </div>
 
           {step === 'shipping' && (
             <form onSubmit={handleContinueToPayment} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-              <div>
-                <div className="metric-label" style={{ marginBottom: 8 }}>
-                  CHOOSE PAYMENT GATEWAY
+              {/* Paystack Active Gateway Banner */}
+              <div className="gateway-card selected paystack" style={{ cursor: 'default' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                  <strong style={{ fontSize: 16, letterSpacing: '0.03em' }}>PAYSTACK CHECKOUT</strong>
+                  <span className="status-pill emerald" style={{ fontSize: 10 }}>
+                    {paymentConfig.paystackLive ? 'LIVE GATEWAY' : 'TEST SANDBOX'}
+                  </span>
                 </div>
-                <div className="gateway-grid">
-                  <button
-                    type="button"
-                    className={`gateway-card ${provider === 'paystack' ? 'selected paystack' : ''}`}
-                    onClick={() => setProvider('paystack')}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                      <strong style={{ fontSize: 15 }}>PAYSTACK</strong>
-                      <span className="status-pill emerald" style={{ fontSize: 9.5 }}>
-                        {paymentConfig.paystackLive ? 'LIVE' : 'TEST MODE'}
-                      </span>
-                    </div>
-                    <span style={{ fontSize: 11.5, opacity: 0.85 }}>
-                      NGN Cards · Bank Transfer · USSD · Africa & Global
-                    </span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13 }}>
-                      {formatNgn(totalNgn)}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`gateway-card ${provider === 'stripe' ? 'selected stripe' : ''}`}
-                    onClick={() => setProvider('stripe')}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                      <strong style={{ fontSize: 15 }}>STRIPE</strong>
-                      <span className="status-pill amber" style={{ fontSize: 9.5 }}>
-                        {paymentConfig.stripeLive ? 'LIVE' : 'TEST MODE'}
-                      </span>
-                    </div>
-                    <span style={{ fontSize: 11.5, opacity: 0.85 }}>
-                      Visa · Mastercard · Apple Pay · Global USD/GBP
-                    </span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13 }}>
-                      {formatCurrency(totalUsd)} USD
-                    </span>
-                  </button>
-                </div>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>
+                  Cards (Visa / Mastercard / Verve) · Instant Bank Transfer · USSD · Apple Pay
+                </span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13 }}>
+                  TOTAL: {formatNgn(totalNgn)} ({formatCurrency(totalUsd)} USD)
+                </span>
               </div>
 
               <div className="form-grid-2">
@@ -277,7 +242,7 @@ export function CheckoutModal({
                 <input
                   id="sh-line1"
                   required
-                  placeholder="14 Redchurch Street / 22 Admiralty Way, Lekki"
+                  placeholder="22 Admiralty Way, Lekki / 14 Redchurch Street"
                   value={line1}
                   onChange={(e) => setLine1(e.target.value)}
                 />
@@ -297,13 +262,13 @@ export function CheckoutModal({
               {error && <div className="banner-notice live">{error}</div>}
 
               <button type="submit" className="btn-primary" disabled={loading} style={{ width: '100%' }}>
-                <Globe size={15} />
+                <Lock size={15} />
                 <span>
                   {loading
-                    ? 'INITIALIZING GATEWAY…'
-                    : isLiveMode
-                      ? `PROCEED TO LIVE ${provider.toUpperCase()} CHECKOUT`
-                      : `CONTINUE TO ${provider.toUpperCase()} PAYMENT`}
+                    ? 'CONNECTING TO PAYSTACK…'
+                    : paymentConfig.paystackLive
+                      ? `PROCEED TO PAYSTACK (${formatNgn(totalNgn)})`
+                      : `CONTINUE TO PAYSTACK PAYMENT`}
                 </span>
               </button>
             </form>
@@ -314,46 +279,43 @@ export function CheckoutModal({
               <div className="banner-notice amber">
                 <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 1 }} />
                 <div>
-                  <strong>{provider.toUpperCase()} SANDBOX CHECKOUT</strong> · Ref{' '}
-                  <code style={{ fontFamily: 'var(--font-mono)' }}>{paymentSession.reference}</code>. Add{' '}
-                  <code>{provider === 'stripe' ? 'STRIPE_SECRET_KEY' : 'PAYSTACK_SECRET_KEY'}</code> in{' '}
-                  <code>.env</code> anytime to switch to live charges.
+                  <strong>PAYSTACK TEST SANDBOX</strong> · Ref{' '}
+                  <code style={{ fontFamily: 'var(--font-mono)' }}>{paymentSession.reference}</code>. Drop your{' '}
+                  <code>PAYSTACK_SECRET_KEY</code> into <code>.env</code> anytime to switch to live Paystack charges.
                 </div>
               </div>
 
-              {provider === 'paystack' && (
-                <div className="quick-steps" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                  <button
-                    type="button"
-                    className={`step-btn ${paystackChannel === 'card' ? 'selected' : ''}`}
-                    onClick={() => setPaystackChannel('card')}
-                  >
-                    <CreditCard size={13} style={{ display: 'inline', marginRight: 5 }} />
-                    Card
-                  </button>
-                  <button
-                    type="button"
-                    className={`step-btn ${paystackChannel === 'transfer' ? 'selected' : ''}`}
-                    onClick={() => setPaystackChannel('transfer')}
-                  >
-                    <Building2 size={13} style={{ display: 'inline', marginRight: 5 }} />
-                    Bank Transfer
-                  </button>
-                  <button
-                    type="button"
-                    className={`step-btn ${paystackChannel === 'ussd' ? 'selected' : ''}`}
-                    onClick={() => setPaystackChannel('ussd')}
-                  >
-                    <Smartphone size={13} style={{ display: 'inline', marginRight: 5 }} />
-                    USSD
-                  </button>
-                </div>
-              )}
+              <div className="quick-steps" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                <button
+                  type="button"
+                  className={`step-btn ${paystackChannel === 'card' ? 'selected' : ''}`}
+                  onClick={() => setPaystackChannel('card')}
+                >
+                  <CreditCard size={13} style={{ display: 'inline', marginRight: 5 }} />
+                  Card
+                </button>
+                <button
+                  type="button"
+                  className={`step-btn ${paystackChannel === 'transfer' ? 'selected' : ''}`}
+                  onClick={() => setPaystackChannel('transfer')}
+                >
+                  <Building2 size={13} style={{ display: 'inline', marginRight: 5 }} />
+                  Bank Transfer
+                </button>
+                <button
+                  type="button"
+                  className={`step-btn ${paystackChannel === 'ussd' ? 'selected' : ''}`}
+                  onClick={() => setPaystackChannel('ussd')}
+                >
+                  <Smartphone size={13} style={{ display: 'inline', marginRight: 5 }} />
+                  USSD
+                </button>
+              </div>
 
-              {(provider === 'stripe' || paystackChannel === 'card') && (
+              {paystackChannel === 'card' && (
                 <>
                   <div className="field">
-                    <label htmlFor="cc-num">Test Card Number</label>
+                    <label htmlFor="cc-num">Paystack Test Card Number</label>
                     <input
                       id="cc-num"
                       value={cardNumber}
@@ -366,14 +328,14 @@ export function CheckoutModal({
                       <input id="cc-exp" value={cardExpiry} onChange={(e) => setCardExpiry(e.target.value)} />
                     </div>
                     <div className="field">
-                      <label htmlFor="cc-cvc">CVC</label>
+                      <label htmlFor="cc-cvc">CVV</label>
                       <input id="cc-cvc" value={cardCvc} onChange={(e) => setCardCvc(e.target.value)} />
                     </div>
                   </div>
                 </>
               )}
 
-              {provider === 'paystack' && paystackChannel === 'transfer' && (
+              {paystackChannel === 'transfer' && (
                 <div
                   style={{
                     border: '2.5px dashed var(--border)',
@@ -387,12 +349,12 @@ export function CheckoutModal({
                   <div>ACCOUNT NO: 9901 4482 10</div>
                   <div>AMOUNT: {formatNgn(totalNgn)}</div>
                   <div style={{ marginTop: 6, color: 'var(--ink-muted)' }}>
-                    Click below once transfer is confirmed to verify instantly.
+                    Click below once transfer is sent to verify instantly.
                   </div>
                 </div>
               )}
 
-              {provider === 'paystack' && paystackChannel === 'ussd' && (
+              {paystackChannel === 'ussd' && (
                 <div
                   style={{
                     border: '2.5px dashed var(--border)',
@@ -419,11 +381,7 @@ export function CheckoutModal({
                 <button type="submit" className="btn-primary" disabled={loading} style={{ flex: 1 }}>
                   <Lock size={15} />
                   <span>
-                    {loading
-                      ? 'VERIFYING PAYMENT…'
-                      : provider === 'paystack'
-                        ? `PAY ${formatNgn(totalNgn)} WITH PAYSTACK`
-                        : `PAY ${formatCurrency(totalUsd)} WITH STRIPE`}
+                    {loading ? 'VERIFYING WITH PAYSTACK…' : `PAY ${formatNgn(totalNgn)} WITH PAYSTACK`}
                   </span>
                 </button>
               </div>
@@ -435,7 +393,7 @@ export function CheckoutModal({
               <div className="banner-notice emerald" style={{ textAlign: 'left' }}>
                 <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: 1 }} />
                 <div>
-                  <strong>PAYMENT VERIFIED VIA {(order.provider || 'stripe').toUpperCase()}!</strong>
+                  <strong>PAYMENT VERIFIED VIA PAYSTACK!</strong>
                   <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, marginTop: 4 }}>
                     ORDER: {order.id} · REF: {order.reference}
                   </div>

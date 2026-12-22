@@ -128,7 +128,7 @@ export function LotRoomModal({
 
   async function handleBuyNowClick() {
     if (!collector) {
-      onRequireAuth(`Sign in to Insta-Cop ${lot.lotNumber} and check out via Stripe or Paystack.`);
+      onRequireAuth(`Sign in to Insta-Cop ${lot.lotNumber} and check out via Paystack.`);
       return;
     }
     setError(null);
@@ -386,7 +386,7 @@ export function LotRoomModal({
                           onClick={() => onOpenCheckout(lot)}
                         >
                           <CreditCard size={14} />
-                          <span>Complete Checkout (Stripe / Paystack)</span>
+                          <span>Pay with Paystack</span>
                         </button>
                       ) : (
                         <button

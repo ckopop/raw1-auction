@@ -5,9 +5,14 @@ const BUYER_PREMIUM_RATE = 0.05; // 5% authentication & 1/1 verification fee
 const FLAT_SHIPPING_USD = 45;
 
 export function getPaymentConfig() {
+  const stripeEnabled = Boolean(
+    process.env.ENABLE_STRIPE === 'true' && process.env.STRIPE_SECRET_KEY
+  );
   return {
-    stripeLive: Boolean(process.env.STRIPE_SECRET_KEY),
+    stripeLive: stripeEnabled,
+    stripeEnabled,
     paystackLive: Boolean(process.env.PAYSTACK_SECRET_KEY),
+    paystackCurrency: (process.env.PAYSTACK_CURRENCY || 'NGN').toUpperCase(),
     ngnRate: DEFAULT_NGN_RATE,
     buyerPremiumRate: BUYER_PREMIUM_RATE,
     flatShippingUsd: FLAT_SHIPPING_USD,
@@ -127,6 +132,7 @@ export async function verifyStripeSession(sessionId) {
  */
 export async function initPaystackCheckout({ order, lot, user, originUrl }) {
   const secretKey = process.env.PAYSTACK_SECRET_KEY;
+  const currency = (process.env.PAYSTACK_CURRENCY || 'NGN').toUpperCase();
   const reference = `RAW1-PSK-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
   if (!secretKey) {
@@ -137,9 +143,12 @@ export async function initPaystackCheckout({ order, lot, user, originUrl }) {
       checkoutUrl: null,
       amountUsd: order.totalUsd,
       amountNgn: order.totalNgn,
-      currency: 'NGN',
+      currency,
     };
   }
+
+  const chargeAmountMinor =
+    currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
 
   const res = await fetch('https://api.paystack.co/transaction/initialize', {
     method: 'POST',
@@ -149,8 +158,8 @@ export async function initPaystackCheckout({ order, lot, user, originUrl }) {
     },
     body: JSON.stringify({
       email: user.email,
-      amount: order.totalNgn * 100, // Paystack expects kobo
-      currency: 'NGN',
+      amount: chargeAmountMinor,
+      currency,
       reference,
       callback_url: `${originUrl}/?payment=success&provider=paystack&orderId=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(reference)}`,
       metadata: {
