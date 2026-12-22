@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <radialGradient id="cobaltGloss" cx="35%" cy="28%" r="70%">
+      <stop offset="0%" stop-color="#6E9BFF"/>
+      <stop offset="45%" stop-color="#1F5BFF"/>
+      <stop offset="100%" stop-color="#0E2B7A"/>
+    </radialGradient>
+    <radialGradient id="limeGloss" cx="32%" cy="25%" r="70%">
+      <stop offset="0%" stop-color="#EEFF9E"/>
+      <stop offset="50%" stop-color="#C8FF2E"/>
+      <stop offset="100%" stop-color="#76A800"/>
+    </radialGradient>
+  </defs>
+  <rect width="900" height="1200" fill="#FFD600"/>
+  <!-- Bold Graphic Grid Backdrop -->
+  <g stroke="#0D0D0D" stroke-width="2" opacity="0.14">
+    <line x1="0" y1="200" x2="900" y2="200"/><line x1="0" y1="400" x2="900" y2="400"/>
+    <line x1="0" y1="600" x2="900" y2="600"/><line x1="0" y1="800" x2="900" y2="800"/>
+    <line x1="225" y1="0" x2="225" y2="1200"/><line x1="450" y1="0" x2="450" y2="1200"/><line x1="675" y1="0" x2="675" y2="1200"/>
+  </g>
+  <!-- Pedestal Block -->
+  <rect x="195" y="925" width="510" height="275" fill="#F7F4EC" stroke="#0D0D0D" stroke-width="14"/>
+  <rect x="215" y="945" width="470" height="36" fill="#0D0D0D"/>
+  <text x="450" y="971" font-family="Arial Black, sans-serif" font-size="22" fill="#FFFFFF" text-anchor="middle">HAND-CAST RESIN · SIGNED 01/01</text>
+  <!-- Hard Shadow on Pedestal -->
+  <ellipse cx="470" cy="924" rx="205" ry="26" fill="#0D0D0D"/>
+  <!-- Chunky Art Toy Feet & Legs -->
+  <rect x="305" y="790" width="120" height="135" rx="34" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="14"/>
+  <rect x="475" y="790" width="120" height="135" rx="34" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Chunky Squat Body -->
+  <rect x="275" y="615" width="350" height="225" rx="75" fill="url(#cobaltGloss)" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Chunky Arms -->
+  <ellipse cx="235" cy="735" rx="54" ry="88" fill="url(#limeGloss)" stroke="#0D0D0D" stroke-width="14" transform="rotate(14 235 735)"/>
+  <ellipse cx="665" cy="735" rx="54" ry="88" fill="url(#limeGloss)" stroke="#0D0D0D" stroke-width="14" transform="rotate(-14 665 735)"/>
+  <!-- Oversized Iconic Sculptural Big Head -->
+  <ellipse cx="450" cy="435" rx="245" ry="215" fill="url(#cobaltGloss)" stroke="#0D0D0D" stroke-width="16"/>
+  <!-- Glossy Vinyl Specular Highlight -->
+  <ellipse cx="345" cy="300" rx="75" ry="32" fill="#FFFFFF" opacity="0.45" transform="rotate(-24 345 300)"/>
+  <!-- Crown on Top -->
+  <polygon points="335,248 360,152 415,212 450,132 485,212 540,152 565,248" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Expressive Slawn-Style Face Painted on Vinyl Head -->
+  <ellipse cx="362" cy="412" rx="64" ry="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="14"/>
+  <circle cx="378" cy="420" r="28" fill="#0D0D0D"/>
+  <circle cx="388" cy="408" r="10" fill="#FFFFFF"/>
+  <ellipse cx="538" cy="408" rx="68" ry="62" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="14"/>
+  <circle cx="524" cy="412" r="28" fill="#0D0D0D"/>
+  <circle cx="514" cy="400" r="10" fill="#FFFFFF"/>
+  <!-- Neon Spray Cheeks -->
+  <circle cx="268" cy="490" r="32" fill="#FF3EB5" opacity="0.85"/>
+  <circle cx="632" cy="490" r="32" fill="#FF3EB5" opacity="0.85"/>
+  <!-- Big Glossy Red Nose -->
+  <circle cx="450" cy="472" r="34" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="12"/>
+  <!-- Wide Grin -->
+  <path d="M312 518 C385 556 515 556 588 518 C576 626 324 626 312 518 Z" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="14" stroke-linejoin="round"/>
+  <line x1="382" y1="534" x2="378" y2="598" stroke="#0D0D0D" stroke-width="12"/>
+  <line x1="450" y1="540" x2="450" y2="604" stroke="#0D0D0D" stroke-width="12"/>
+  <line x1="518" y1="534" x2="522" y2="598" stroke="#0D0D0D" stroke-width="12"/>
+</svg>

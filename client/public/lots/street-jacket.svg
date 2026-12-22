@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <filter id="spray" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <pattern id="halftone" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1.5" fill="#0D0D0D" opacity="0.1"/>
+    </pattern>
+  </defs>
+  <!-- Raw Concrete Poster Backdrop -->
+  <rect width="900" height="1200" fill="#F2EFE6"/>
+  <rect width="900" height="1200" fill="url(#halftone)"/>
+  <!-- Background Spray Blasts -->
+  <circle cx="210" cy="270" r="175" fill="#C8FF2E" opacity="0.7" filter="url(#spray)"/>
+  <circle cx="710" cy="360" r="150" fill="#FF3B1F" opacity="0.55" filter="url(#spray)"/>
+  <circle cx="670" cy="910" r="190" fill="#1F5BFF" opacity="0.45" filter="url(#spray)"/>
+  <!-- Raw Graffiti Scribble Arrows & Starbursts -->
+  <path d="M90 150 L185 110 L140 205 L230 165" fill="none" stroke="#0D0D0D" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="760,120 778,162 824,158 788,188 800,232 760,206 720,232 732,188 696,158 742,162" fill="#FFD600" stroke="#0D0D0D" stroke-width="7"/>
+  <!-- Hard Offset Shadow for Leather Jacket -->
+  <path d="M315 265 L200 340 L125 690 L235 725 L278 525 L272 955 L628 955 L622 525 L665 725 L775 690 L700 340 L585 265 L450 325 Z" fill="#0D0D0D" transform="translate(22, 22)"/>
+  <!-- Heavy Boxy Leather Moto Jacket Body -->
+  <path d="M315 265 L200 340 L125 690 L235 725 L278 525 L272 955 L628 955 L622 525 L665 725 L775 690 L700 340 L585 265 L450 325 Z" fill="#161618" stroke="#0D0D0D" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Wide Asymmetric Moto Lapels -->
+  <polygon points="315,265 445,355 340,460 285,345" fill="#252529" stroke="#0D0D0D" stroke-width="10" stroke-linejoin="round"/>
+  <polygon points="585,265 455,355 560,460 615,345" fill="#252529" stroke="#0D0D0D" stroke-width="10" stroke-linejoin="round"/>
+  <!-- Silver Chrome Zippers & Studs -->
+  <line x1="450" y1="355" x2="450" y2="948" stroke="#D8D8DE" stroke-width="10" stroke-dasharray="12 6"/>
+  <line x1="305" y1="775" x2="395" y2="800" stroke="#D8D8DE" stroke-width="8"/>
+  <line x1="595" y1="775" x2="505" y2="800" stroke="#D8D8DE" stroke-width="8"/>
+  <rect x="275" y="885" width="350" height="44" fill="#1F1F22" stroke="#0D0D0D" stroke-width="8"/>
+  <rect x="422" y="877" width="56" height="60" rx="6" fill="#E5E5EA" stroke="#0D0D0D" stroke-width="8"/>
+  <!-- SLAWN-INSPIRED HAND-PAINTED CHAOS FACE ACROSS CHEST -->
+  <!-- Paint drips behind face -->
+  <path d="M330 475 L330 785 M362 500 L362 840 M545 480 L545 815 M580 520 L580 735" stroke="#FF3B1F" stroke-width="14" stroke-linecap="round"/>
+  <path d="M415 510 L415 865 M495 505 L495 795" stroke="#C8FF2E" stroke-width="12" stroke-linecap="round"/>
+  <!-- Wild Yellow Crown -->
+  <polygon points="355,445 380,378 422,420 452,360 486,420 524,378 545,445" fill="#FFD600" stroke="#0D0D0D" stroke-width="10" stroke-linejoin="round"/>
+  <!-- Expressive Cartoon Pop Face -->
+  <path d="M320 555 C312 460 588 460 580 555 C592 685 520 755 450 755 C380 755 308 685 320 555 Z" fill="#F7F4EC" stroke="#0D0D0D" stroke-width="12"/>
+  <!-- Big Misaligned Expressive Eyes -->
+  <ellipse cx="395" cy="558" rx="44" ry="52" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="11"/>
+  <circle cx="406" cy="566" r="18" fill="#0D0D0D"/>
+  <circle cx="412" cy="558" r="6" fill="#FFFFFF"/>
+  <ellipse cx="508" cy="548" rx="50" ry="44" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="11"/>
+  <circle cx="496" cy="552" r="20" fill="#0D0D0D"/>
+  <circle cx="490" cy="544" r="6" fill="#FFFFFF"/>
+  <!-- Bold Red Clown-Pop Nose -->
+  <circle cx="452" cy="605" r="24" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="9"/>
+  <!-- Huge Grinning Teeth Mouth -->
+  <path d="M352 638 C395 660 505 660 548 638 C538 725 362 725 352 638 Z" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M372 648 C412 664 488 664 528 648 L518 680 C475 692 425 692 382 680 Z" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="7"/>
+  <line x1="418" y1="654" x2="414" y2="684" stroke="#0D0D0D" stroke-width="7"/>
+  <line x1="452" y1="656" x2="452" y2="688" stroke="#0D0D0D" stroke-width="7"/>
+  <line x1="486" y1="654" x2="490" y2="684" stroke="#0D0D0D" stroke-width="7"/>
+  <!-- Hand-painted sleeve graphics -->
+  <path d="M185 450 L238 430 L170 545 L224 528" fill="none" stroke="#C8FF2E" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="705" cy="495" r="32" fill="#1F5BFF" stroke="#0D0D0D" stroke-width="9"/>
+  <circle cx="705" cy="495" r="10" fill="#FFD600"/>
+  <path d="M660 595 L732 570 M672 628 L742 605" stroke="#FF3B1F" stroke-width="11" stroke-linecap="round"/>
+  <!-- Sticker Tag Stamp -->
+  <g transform="rotate(-7 175 1045)">
+    <rect x="75" y="1005" width="245" height="72" fill="#FFD600" stroke="#0D0D0D" stroke-width="8"/>
+    <text x="197" y="1052" font-family="Arial Black, sans-serif" font-size="30" font-weight="900" fill="#0D0D0D" text-anchor="middle">1/1 HAND BOMBED</text>
+  </g>
+</svg>

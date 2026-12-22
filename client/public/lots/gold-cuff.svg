@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <linearGradient id="bgJew" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2ECE2"/>
+      <stop offset="100%" stop-color="#DACFC0"/>
+    </linearGradient>
+    <linearGradient id="limestone" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#E6DEC9"/>
+      <stop offset="60%" stop-color="#D3C7B3"/>
+      <stop offset="100%" stop-color="#B9AC98"/>
+    </linearGradient>
+    <linearGradient id="gold18k" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FCE4A6"/>
+      <stop offset="28%" stop-color="#DBA94A"/>
+      <stop offset="56%" stop-color="#F6D483"/>
+      <stop offset="82%" stop-color="#A77522"/>
+      <stop offset="100%" stop-color="#E7BA5E"/>
+    </linearGradient>
+    <linearGradient id="goldInner" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0%" stop-color="#8A611C"/>
+      <stop offset="50%" stop-color="#C8963B"/>
+      <stop offset="100%" stop-color="#5E4010"/>
+    </linearGradient>
+    <linearGradient id="tourmaline" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#2D7E63"/>
+      <stop offset="45%" stop-color="#134C3C"/>
+      <stop offset="85%" stop-color="#092920"/>
+      <stop offset="100%" stop-color="#3DA382"/>
+    </linearGradient>
+    <filter id="jShadow"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="tex4">
+      <feTurbulence type="fractalNoise" baseFrequency="0.72" numOctaves="3"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.05"/></feComponentTransfer>
+    </filter>
+  </defs>
+  <rect width="900" height="1200" fill="url(#bgJew)"/>
+  <!-- Limestone Architectural Block -->
+  <polygon points="140,760 760,720 820,1200 80,1200" fill="url(#limestone)"/>
+  <polygon points="140,760 760,720 715,675 185,710" fill="#EFE8DB"/>
+  <!-- Cuff Shadow -->
+  <ellipse cx="475" cy="752" rx="225" ry="44" fill="#2A2117" opacity="0.28" filter="url(#jShadow)"/>
+  <!-- Inner rear arc of gold cuff -->
+  <path d="M250 570 C248 430 652 430 650 570 C648 640 580 680 450 680 C320 680 252 640 250 570 Z" fill="none" stroke="url(#goldInner)" stroke-width="58"/>
+  <!-- Outer sculptural hammered 18k gold cuff band -->
+  <path d="M236 565 C228 690 322 765 450 765 C578 765 672 690 664 565 L650 480 C656 595 575 645 450 645 C325 645 244 595 250 480 Z" fill="url(#gold18k)"/>
+  <!-- Hammered planishing facets -->
+  <g opacity="0.24" fill="#FFF7DE">
+    <ellipse cx="305" cy="645" rx="24" ry="13" transform="rotate(18 305 645)"/>
+    <ellipse cx="362" cy="692" rx="28" ry="14" transform="rotate(9 362 692)"/>
+    <ellipse cx="545" cy="686" rx="26" ry="13" transform="rotate(-10 545 686)"/>
+    <ellipse cx="605" cy="638" rx="22" ry="12" transform="rotate(-22 605 638)"/>
+  </g>
+  <!-- Raw Gold Bezel Setting -->
+  <polygon points="402,598 498,588 518,676 485,738 408,734 384,668" fill="#B8862D" stroke="#FCE7AF" stroke-width="3"/>
+  <!-- Uncut 14.2ct Indicolite Tourmaline Crystal -->
+  <polygon points="414,610 488,602 504,672 478,722 418,718 398,666" fill="url(#tourmaline)"/>
+  <!-- Crystalline prism reflections -->
+  <polygon points="414,610 452,606 442,668 398,666" fill="#5ED1AB" opacity="0.28"/>
+  <polygon points="452,606 488,602 476,652" fill="#A6F5DA" opacity="0.34"/>
+  <polygon points="442,668 504,672 478,722" fill="#061A14" opacity="0.45"/>
+  <rect width="900" height="1200" filter="url(#tex4)"/>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <filter id="bleach" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+  </defs>
+  <rect width="900" height="1200" fill="#F4F1E8"/>
+  <!-- Loud Street Poster Stripes -->
+  <rect x="0" y="0" width="900" height="58" fill="#0D0D0D"/>
+  <text x="450" y="39" font-family="Arial Black, sans-serif" font-size="24" letter-spacing="6" fill="#C8FF2E" text-anchor="middle">CUSTOM DOUBLE-KNEE DENIM · 1 OF 1 · ARCHIVE</text>
+  <!-- Background Paint Splashes -->
+  <circle cx="720" cy="280" r="150" fill="#FFD600" opacity="0.65" filter="url(#bleach)"/>
+  <circle cx="170" cy="840" r="165" fill="#FF3EB5" opacity="0.45" filter="url(#bleach)"/>
+  <!-- Hard Offset Shadow -->
+  <path d="M235 160 L665 160 L710 1070 L498 1070 L452 560 L402 1070 L190 1070 Z" fill="#0D0D0D" transform="translate(22, 22)"/>
+  <!-- Baggy Carpenter Jeans Silhouette -->
+  <path d="M235 160 L665 160 L710 1070 L498 1070 L452 560 L402 1070 L190 1070 Z" fill="#1F3B73" stroke="#0D0D0D" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Acid-Bleached Distressed Splashes on Denim -->
+  <ellipse cx="315" cy="520" rx="88" ry="135" fill="#BBD0F5" opacity="0.55" filter="url(#bleach)"/>
+  <ellipse cx="595" cy="740" rx="95" ry="150" fill="#D5E3FA" opacity="0.55" filter="url(#bleach)"/>
+  <!-- Waistband, Belt Loops, Fly -->
+  <rect x="235" y="160" width="430" height="62" fill="#172D58" stroke="#0D0D0D" stroke-width="12"/>
+  <line x1="450" y1="222" x2="450" y2="415" stroke="#0D0D0D" stroke-width="10"/>
+  <circle cx="450" cy="191" r="14" fill="#FFD600" stroke="#0D0D0D" stroke-width="6"/>
+  <!-- Double-Knee Stitched Panels -->
+  <rect x="228" y="510" width="168" height="275" rx="8" fill="#2A4D91" stroke="#0D0D0D" stroke-width="10" stroke-dasharray="14 8"/>
+  <rect x="504" y="510" width="168" height="275" rx="8" fill="#2A4D91" stroke="#0D0D0D" stroke-width="10" stroke-dasharray="14 8"/>
+  <!-- Hand-Painted Street Art & Patches on Legs -->
+  <!-- Left Leg: Acid Lime Star + Wild Eye -->
+  <polygon points="312,565 330,605 375,605 340,632 354,675 312,648 270,675 284,632 249,605 294,605" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="9"/>
+  <ellipse cx="306" cy="885" rx="68" ry="42" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="10"/>
+  <circle cx="306" cy="885" r="22" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="8"/>
+  <circle cx="306" cy="885" r="9" fill="#0D0D0D"/>
+  <!-- Right Leg: Hand-Painted Grin + Red Spray Drips -->
+  <rect x="524" y="300" width="128" height="96" rx="8" fill="#FFD600" stroke="#0D0D0D" stroke-width="10" transform="rotate(-6 588 348)"/>
+  <text x="588" y="362" font-family="Arial Black, sans-serif" font-size="34" font-weight="900" fill="#0D0D0D" text-anchor="middle" transform="rotate(-6 588 348)">RAW 1</text>
+  <path d="M525 605 C565 555 645 555 660 615 C670 675 630 735 588 735 C540 735 510 665 525 605 Z" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="10"/>
+  <circle cx="566" cy="622" r="16" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="6"/>
+  <circle cx="614" cy="618" r="16" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="6"/>
+  <path d="M546 668 L632 666 C624 708 552 708 546 668 Z" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="7"/>
+  <!-- Paint drips running down cuff -->
+  <path d="M548 785 L548 1020 M586 805 L586 985 M632 795 L632 1045" stroke="#FF3B1F" stroke-width="12" stroke-linecap="round"/>
+  <path d="M262 790 L262 965 M356 800 L356 1025" stroke="#C8FF2E" stroke-width="11" stroke-linecap="round"/>
+</svg>
