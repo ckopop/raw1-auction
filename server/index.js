@@ -9,7 +9,6 @@ import { getDb, saveDb, resetDb, pushActivity } from './store.js';
 import { CATEGORIES, CROWD_HYPE_LINES, RIVAL_COLLECTORS } from './seed.js';
 import {
   executeBid,
-  executeBuyNow,
   getMinIncrement,
   getNextMinimumBid,
   sanitizeLotForClient,
@@ -212,10 +211,6 @@ function simulateRivalBidOnLot(lot) {
   const inc = getMinIncrement(nextMin);
   const jump = Math.random() < 0.28 ? inc : 0;
   const amount = nextMin + jump;
-
-  if (lot.buyNowPrice && amount >= lot.buyNowPrice) {
-    return null;
-  }
 
   const result = executeBid(lot, {
     bidderId: rival.id,
@@ -470,7 +465,7 @@ app.post('/api/orders/checkout', requireAuth, async (req, res) => {
     const lot = db.lots.find((l) => l.id === lotId);
     if (!lot) return res.status(404).json({ error: 'Drop not found.' });
     if (lot.status !== 'sold') {
-      return res.status(400).json({ error: 'Checkout is only available after winning or Insta-Copping a drop.' });
+      return res.status(400).json({ error: 'Checkout is only available after winning an auction.' });
     }
     const winner = lot.bids[lot.bids.length - 1];
     if (!winner || winner.bidderId !== req.user.id) {
@@ -767,6 +762,54 @@ app.patch('/api/admin/lots/:id', requireAuth, requireAdmin, (req, res) => {
   res.json({ lot: sanitizeLotForClient(lot, req.user.id) });
 });
 
+app.post('/api/admin/lots/:id/settle', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const lot = db.lots.find((l) => l.id === req.params.id);
+  if (!lot) return res.status(404).json({ error: 'Lot not found.' });
+  if (lot.status !== 'live') {
+    return res.status(400).json({ error: 'Lot is already closed.' });
+  }
+
+  const now = Date.now();
+  const reserveMet =
+    lot.reservePrice == null ||
+    (lot.bids.length > 0 && lot.currentBid >= lot.reservePrice);
+  lot.status = lot.bids.length > 0 && reserveMet ? 'sold' : 'unsold';
+  lot.endTime = now;
+
+  const winner = lot.bids.length > 0 ? lot.bids[lot.bids.length - 1] : null;
+  let order = null;
+  if (lot.status === 'sold' && winner) {
+    order = ensurePendingOrderForWonLot(db, lot, winner.bidderId);
+  }
+
+  const activityEntry = {
+    id: `act-${crypto.randomUUID().slice(0, 8)}`,
+    type: 'settled',
+    lotId: lot.id,
+    lotNumber: lot.lotNumber,
+    lotTitle: lot.title,
+    paddle: winner?.paddle || 'HOUSE',
+    bidderName: winner?.bidderName || 'Reserve Not Met',
+    amount: lot.currentBid,
+    message:
+      lot.status === 'sold'
+        ? `HAMMERED! ${lot.lotNumber} · ${lot.title} won by TAG ${winner.paddle} at $${lot.currentBid.toLocaleString()}`
+        : `CLOSED · ${lot.lotNumber} · ${lot.title} closed without meeting reserve`,
+    timestamp: now,
+  };
+  pushActivity(activityEntry);
+  saveDb();
+
+  broadcast('lot_settled', {
+    lot: sanitizeLotForClient(lot),
+    winnerId: lot.status === 'sold' ? winner?.bidderId : null,
+    activity: activityEntry,
+  });
+
+  res.json({ lot: sanitizeLotForClient(lot, req.user.id), order });
+});
+
 app.delete('/api/admin/lots/:id', requireAuth, requireAdmin, (req, res) => {
   const db = getDb();
   const idx = db.lots.findIndex((l) => l.id === req.params.id);
@@ -807,8 +850,6 @@ app.get('/api/lots', (req, res) => {
   } else if (status === 'ending-soon') {
     const twoHours = 2 * 60 * 60 * 1000;
     list = list.filter((l) => l.status === 'live' && l.endTime - Date.now() <= twoHours);
-  } else if (status === 'buy-now') {
-    list = list.filter((l) => l.status === 'live' && l.buyNowPrice != null);
   } else if (status === 'archive') {
     list = list.filter((l) => l.status !== 'live');
   }
@@ -885,12 +926,6 @@ app.post('/api/lots', requireAuth, upload.array('images', 5), (req, res) => {
       ? reserveRaw
       : null;
 
-  const buyNowRaw = body.buyNowPrice ? Math.round(Number(body.buyNowPrice)) : null;
-  const buyNowPrice =
-    buyNowRaw && Number.isFinite(buyNowRaw) && buyNowRaw > startingPrice
-      ? buyNowRaw
-      : null;
-
   const durationMinutes = Math.max(
     5,
     Math.min(10080, Math.round(Number(body.durationMinutes || 4320)))
@@ -950,7 +985,6 @@ app.post('/api/lots', requireAuth, upload.array('images', 5), (req, res) => {
     startingPrice,
     currentBid: startingPrice,
     reservePrice,
-    buyNowPrice,
     startTime: now,
     endTime: now + durationMinutes * 60 * 1000,
     extensionsCount: 0,
@@ -1041,52 +1075,6 @@ app.post('/api/lots/:id/bids', requireAuth, (req, res) => {
     lot: sanitizeLotForClient(lot, req.user.id),
     extended: result.extended,
     callerWonLead: result.callerWonLead ?? true,
-    statusMessage: result.statusMessage,
-  });
-});
-
-app.post('/api/lots/:id/buy-now', requireAuth, (req, res) => {
-  const db = getDb();
-  const lot = db.lots.find((l) => l.id === req.params.id);
-  if (!lot) return res.status(404).json({ error: 'Lot not found.' });
-
-  const result = executeBuyNow(lot, {
-    bidderId: req.user.id,
-    bidderName: req.user.name,
-    paddle: req.user.paddle,
-  });
-
-  if (!result.ok) {
-    return res.status(400).json({ error: result.error });
-  }
-
-  const order = ensurePendingOrderForWonLot(db, lot, req.user.id);
-
-  const activityEntry = {
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    type: 'settled',
-    lotId: lot.id,
-    lotNumber: lot.lotNumber,
-    lotTitle: lot.title,
-    paddle: req.user.paddle,
-    bidderName: req.user.name,
-    amount: lot.currentBid,
-    message: `INSTA-COPPED! ${lot.lotNumber} · ${lot.title} locked by ${req.user.name} for $${lot.currentBid.toLocaleString()}`,
-    timestamp: Date.now(),
-  };
-  pushActivity(activityEntry);
-  saveDb();
-
-  broadcast('lot_settled', {
-    lot: sanitizeLotForClient(lot),
-    winnerId: req.user.id,
-    outbidUserIds: result.outbidUserIds,
-    activity: activityEntry,
-  });
-
-  res.json({
-    lot: sanitizeLotForClient(lot, req.user.id),
-    order,
     statusMessage: result.statusMessage,
   });
 });

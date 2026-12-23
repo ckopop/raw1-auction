@@ -168,6 +168,13 @@ export async function adminUpdateLot(
   return handleJson<{ lot: Lot }>(res);
 }
 
+export async function adminSettleLot(lotId: string) {
+  const res = await apiFetch(`/api/admin/lots/${encodeURIComponent(lotId)}/settle`, {
+    method: 'POST',
+  });
+  return handleJson<{ lot: Lot; order: OrderRecord | null }>(res);
+}
+
 export async function adminDeleteLot(lotId: string) {
   const res = await apiFetch(`/api/admin/lots/${encodeURIComponent(lotId)}`, {
     method: 'DELETE',
@@ -223,15 +230,6 @@ export async function placeBid(
     callerWonLead: boolean;
     statusMessage: string;
   }>(res);
-}
-
-export async function executeBuyNow(lotId: string) {
-  const res = await apiFetch(`/api/lots/${encodeURIComponent(lotId)}/buy-now`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
-  });
-  return handleJson<{ lot: Lot; order: OrderRecord; statusMessage: string }>(res);
 }
 
 export async function toggleWatchLot(lotId: string) {

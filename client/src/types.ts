@@ -9,7 +9,7 @@ export interface BidEntry {
   bidderName: string;
   paddle: string;
   amount: number;
-  type: 'manual' | 'auto' | 'buy-now';
+  type: 'manual' | 'auto';
   timestamp: number;
 }
 
@@ -54,7 +54,6 @@ export interface Lot {
   startingPrice: number;
   currentBid: number;
   reservePrice: number | null;
-  buyNowPrice: number | null;
   startTime: number;
   endTime: number;
   extensionsCount: number;
@@ -209,5 +208,5 @@ export interface ToastNotice {
 }
 
 export type NavView = 'catalogue' | 'collection' | 'watchlist' | 'admin';
-export type StatusFilter = 'all' | 'live' | 'ending-soon' | 'buy-now' | 'archive';
+export type StatusFilter = 'all' | 'live' | 'ending-soon' | 'archive';
 export type SortOption = 'curated' | 'ending-soonest' | 'highest-bid' | 'most-active' | 'newest';

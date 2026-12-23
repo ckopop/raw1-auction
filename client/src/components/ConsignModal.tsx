@@ -41,7 +41,6 @@ export function ConsignModal({
   const [provenanceNote, setProvenanceNote] = useState('');
   const [startingPrice, setStartingPrice] = useState('500');
   const [reservePrice, setReservePrice] = useState('');
-  const [buyNowPrice, setBuyNowPrice] = useState('');
   const [durationMinutes, setDurationMinutes] = useState('4320');
 
   const [submitting, setSubmitting] = useState(false);
@@ -87,7 +86,6 @@ export function ConsignModal({
     fd.append('provenanceNote', provenanceNote.trim());
     fd.append('startingPrice', startingPrice);
     if (reservePrice.trim()) fd.append('reservePrice', reservePrice.trim());
-    if (buyNowPrice.trim()) fd.append('buyNowPrice', buyNowPrice.trim());
     fd.append('durationMinutes', durationMinutes);
     fd.append('consignorId', collector.id);
     fd.append('consignorName', collector.name);
@@ -290,7 +288,7 @@ export function ConsignModal({
             </div>
           </div>
 
-          <div className="form-grid-3">
+          <div className="form-grid-2">
             <div className="field">
               <label htmlFor="c-start">Starting Bid ($) *</label>
               <input
@@ -304,24 +302,13 @@ export function ConsignModal({
             </div>
 
             <div className="field">
-              <label htmlFor="c-res">Reserve (Optional)</label>
+              <label htmlFor="c-res">Reserve Price (Optional)</label>
               <input
                 id="c-res"
                 type="number"
-                placeholder="Secret min"
+                placeholder="Secret minimum"
                 value={reservePrice}
                 onChange={(e) => setReservePrice(e.target.value)}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="c-bn">Insta-Cop (Optional)</label>
-              <input
-                id="c-bn"
-                type="number"
-                placeholder="Buy now price"
-                value={buyNowPrice}
-                onChange={(e) => setBuyNowPrice(e.target.value)}
               />
             </div>
           </div>

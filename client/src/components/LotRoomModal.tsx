@@ -15,7 +15,6 @@ import {
   Truck,
   Users,
   X,
-  Zap,
   ZoomIn,
 } from 'lucide-react';
 import type { Lot, ReactionKey, UserAccount } from '../types';
@@ -32,7 +31,6 @@ interface LotRoomModalProps {
   onClose: () => void;
   onRequireAuth: (reason: string) => void;
   onSubmitBid: (lotId: string, amount: number, mode: 'manual' | 'proxy') => Promise<void>;
-  onBuyNow: (lotId: string) => Promise<void>;
   onToggleWatch: (lotId: string) => void;
   onSimulateRival: (lotId: string) => Promise<void>;
   onSendChat: (lotId: string, text: string) => Promise<void>;
@@ -55,7 +53,6 @@ export function LotRoomModal({
   onClose,
   onRequireAuth,
   onSubmitBid,
-  onBuyNow,
   onToggleWatch,
   onSimulateRival,
   onSendChat,
@@ -125,22 +122,6 @@ export function LotRoomModal({
       await onSubmitBid(lot.id, num, mode);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to place bid.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleBuyNowClick() {
-    if (!collector) {
-      onRequireAuth(`Sign in to Insta-Cop ${lot.lotNumber} and check out via Paystack.`);
-      return;
-    }
-    setError(null);
-    setSubmitting(true);
-    try {
-      await onBuyNow(lot.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Insta-Cop failed.');
     } finally {
       setSubmitting(false);
     }
@@ -455,7 +436,7 @@ export function LotRoomModal({
                 <div className="banner-notice amber">
                   <LogIn size={17} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div style={{ flex: 1 }}>
-                    <strong>Sign in to drop bids, activate Auto-Bid, or Insta-Cop.</strong>
+                    <strong>Sign in to drop bids or set Auto-Bid on this 1-of-1 auction.</strong>
                   </div>
                   <button
                     type="button"
@@ -545,37 +526,6 @@ export function LotRoomModal({
                     <div className="banner-notice live" style={{ padding: '9px 12px' }}>
                       <AlertTriangle size={15} style={{ flexShrink: 0 }} />
                       <span>{error}</span>
-                    </div>
-                  )}
-
-                  {lot.buyNowPrice && lot.currentBid < lot.buyNowPrice && (
-                    <div
-                      style={{
-                        borderTop: '2.5px dashed var(--ink)',
-                        paddingTop: 13,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 12,
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-subtle)' }}>
-                          Skip the Battle · Insta-Cop
-                        </div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 18, fontWeight: 700 }}>
-                          {formatCurrency(lot.buyNowPrice)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-bronze"
-                        disabled={submitting}
-                        onClick={handleBuyNowClick}
-                      >
-                        <Zap size={15} />
-                        <span>Insta-Cop Now</span>
-                      </button>
                     </div>
                   )}
                 </form>
@@ -690,7 +640,6 @@ export function LotRoomModal({
                               {mine ? `${b.bidderName} (YOU)` : b.bidderName}
                             </strong>
                             {b.type === 'auto' && <span className="ledger-tag">AUTO</span>}
-                            {b.type === 'buy-now' && <span className="ledger-tag">INSTA-COP</span>}
                             {idx === 0 && (
                               <span
                                 className="ledger-tag"

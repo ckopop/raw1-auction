@@ -19,7 +19,6 @@ const STATUS_ITEMS: { id: StatusFilter; label: string }[] = [
   { id: 'all', label: 'All Drops' },
   { id: 'live', label: 'Live' },
   { id: 'ending-soon', label: 'Closing Fast' },
-  { id: 'buy-now', label: 'Insta-Cop' },
   { id: 'archive', label: 'Sold' },
 ];
 

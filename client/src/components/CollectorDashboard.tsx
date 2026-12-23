@@ -243,7 +243,7 @@ export function CollectorDashboard({
           <p style={{ maxWidth: 460, margin: '0 auto 20px', fontWeight: 600 }}>
             {subTab === 'consigned'
               ? 'List any 1-of-1 garment, artwork, or rare object on Oction. Keep 90% of the hammer price while Oction handles inspection & buyer delivery.'
-              : 'Jump into any live drop room to place a bid or Insta-Cop.'}
+              : 'Jump into any live drop room to place your bid and win when the timer hits zero.'}
           </p>
           <button
             type="button"

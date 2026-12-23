@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   DollarSign,
+  Gavel,
   Package,
   RefreshCw,
   Shield,
@@ -13,6 +14,7 @@ import {
 import {
   adminAdvanceOrderStage,
   adminDeleteLot,
+  adminSettleLot,
   adminUpdateLot,
   fetchAdminOverview,
 } from '../api';
@@ -66,6 +68,19 @@ export function AdminPanel({ onOpenOrderTracking, onCatalogueMutated }: AdminPan
       await adminUpdateLot(lotId, { featured: !currentlyFeatured });
       await load();
       await onCatalogueMutated();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSettleLot(lotId: string) {
+    setBusyId(lotId);
+    try {
+      await adminSettleLot(lotId);
+      await load();
+      await onCatalogueMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to end auction.');
     } finally {
       setBusyId(null);
     }
@@ -173,7 +188,7 @@ export function AdminPanel({ onOpenOrderTracking, onCatalogueMutated }: AdminPan
         data.orders.length === 0 ? (
           <div className="empty-card">
             <h3>NO ORDERS YET</h3>
-            <p>Once a buyer wins or Insta-Cops a piece and pays via Paystack, manage Hub inspection, tracking labels, and 90% seller payouts here.</p>
+            <p>Once an auction ends and the winning buyer pays via Paystack, manage Hub inspection, tracking labels, and 90% seller payouts here.</p>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -301,7 +316,19 @@ export function AdminPanel({ onOpenOrderTracking, onCatalogueMutated }: AdminPan
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {lot.status === 'live' && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ fontSize: 11.5 }}
+                    disabled={busyId === lot.id}
+                    onClick={() => handleSettleLot(lot.id)}
+                  >
+                    <Gavel size={13} />
+                    <span>End Now & Hammer</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-secondary"

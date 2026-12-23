@@ -3,7 +3,6 @@ import { X } from 'lucide-react';
 import {
   confirmOrderPayment,
   consignNewLot,
-  executeBuyNow,
   fetchActivity,
   fetchLot,
   fetchLots,
@@ -394,8 +393,6 @@ export function App() {
       list = list.filter((l) => l.status === 'live');
     } else if (statusFilter === 'ending-soon') {
       list = list.filter((l) => l.status === 'live' && l.endTime - now <= 2 * 60 * 60 * 1000);
-    } else if (statusFilter === 'buy-now') {
-      list = list.filter((l) => l.status === 'live' && l.buyNowPrice != null);
     } else if (statusFilter === 'archive') {
       list = list.filter((l) => l.status !== 'live');
     }
@@ -552,27 +549,6 @@ export function App() {
         detail: err instanceof Error ? err.message : 'Unable to place quick bid.',
       });
     }
-  }
-
-  async function handleBuyNow(lotId: string) {
-    if (!user) {
-      openAuthModal('login', 'Sign in to Insta-Cop this 1-of-1 piece and pay via Paystack.');
-      return;
-    }
-    const res = await executeBuyNow(lotId);
-    setLots((prev) => prev.map((l) => (l.id === res.lot.id ? res.lot : l)));
-    if (res.order) {
-      setOrders((prev) => [res.order, ...prev.filter((o) => o.id !== res.order.id)]);
-    }
-    pushToast({
-      tone: 'success',
-      title: `INSTA-COPPED · ${res.lot.lotNumber}!`,
-      detail: 'Complete Paystack checkout to lock in shipping & 1/1 COA.',
-      lotId: res.lot.id,
-    });
-    // Jump straight into Paystack checkout!
-    setActiveLotId(null);
-    setCheckoutLot(res.lot);
   }
 
   async function handleToggleWatch(lotId: string) {
@@ -787,7 +763,6 @@ export function App() {
           onClose={() => setActiveLotId(null)}
           onRequireAuth={(reason) => openAuthModal('login', reason)}
           onSubmitBid={handleSubmitBid}
-          onBuyNow={handleBuyNow}
           onToggleWatch={handleToggleWatch}
           onSimulateRival={handleSimulateRival}
           onSendChat={handleSendChat}

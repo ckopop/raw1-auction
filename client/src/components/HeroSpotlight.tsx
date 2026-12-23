@@ -107,12 +107,6 @@ export function HeroSpotlight({
               <span>Quick Bid {formatCurrency(lot.nextMinimumBid)}</span>
             </button>
           )}
-
-          {lot.status === 'live' && lot.buyNowPrice && lot.currentBid < lot.buyNowPrice && (
-            <button type="button" className="btn-secondary" onClick={() => onOpenRoom(lot)}>
-              <span>Insta-Cop · {formatCurrency(lot.buyNowPrice)}</span>
-            </button>
-          )}
         </div>
       </div>
     </section>
