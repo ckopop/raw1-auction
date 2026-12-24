@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <rect width="900" height="1200" fill="#141416"/>
+  <!-- Subtle Street Wall Grid -->
+  <g stroke="#FFFFFF" stroke-width="1.5" opacity="0.08">
+    <line x1="0" y1="300" x2="900" y2="300"/><line x1="0" y1="600" x2="900" y2="600"/><line x1="0" y1="900" x2="900" y2="900"/>
+    <line x1="300" y1="0" x2="300" y2="1200"/><line x1="600" y1="0" x2="600" y2="1200"/>
+  </g>
+  <!-- 3 Canadian Maple Skate Decks Triptych Shadows -->
+  <rect x="112" y="138" width="205" height="920" rx="102" fill="#C8FF2E"/>
+  <rect x="362" y="138" width="205" height="920" rx="102" fill="#FF3B1F"/>
+  <rect x="612" y="138" width="205" height="920" rx="102" fill="#1F5BFF"/>
+  <!-- Clip Path across all 3 decks for continuous street mural -->
+  <defs>
+    <clipPath id="decksClip">
+      <rect x="96" y="122" width="205" height="920" rx="102"/>
+      <rect x="346" y="122" width="205" height="920" rx="102"/>
+      <rect x="596" y="122" width="205" height="920" rx="102"/>
+    </clipPath>
+  </defs>
+  <!-- Continuous Painted Triptych Mural -->
+  <g clip-path="url(#decksClip)">
+    <rect x="80" y="100" width="740" height="960" fill="#F6F2E9"/>
+    <path d="M80 100 L820 260 L820 620 L80 480 Z" fill="#FF3B1F"/>
+    <path d="M80 620 L820 510 L820 920 L80 1060 Z" fill="#1F5BFF"/>
+    <circle cx="450" cy="540" r="290" fill="#FFD600" stroke="#0D0D0D" stroke-width="18"/>
+    <!-- Big Chaotic Face Spanning All 3 Decks -->
+    <ellipse cx="245" cy="485" rx="88" ry="102" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="16"/>
+    <circle cx="258" cy="495" r="34" fill="#0D0D0D"/>
+    <ellipse cx="645" cy="475" rx="95" ry="92" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="16"/>
+    <circle cx="632" cy="482" r="36" fill="#0D0D0D"/>
+    <circle cx="450" cy="555" r="52" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="16"/>
+    <!-- Giant Teeth Spanning 3 Decks -->
+    <path d="M165 655 C340 715 560 715 735 655 C715 845 185 845 165 655 Z" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="18"/>
+    <line x1="275" y1="680" x2="270" y2="795" stroke="#0D0D0D" stroke-width="14"/>
+    <line x1="450" y1="700" x2="450" y2="825" stroke="#0D0D0D" stroke-width="14"/>
+    <line x1="625" y1="680" x2="630" y2="795" stroke="#0D0D0D" stroke-width="14"/>
+    <!-- Crown spanning top noses -->
+    <polygon points="180,295 250,175 360,260 450,150 540,260 650,175 720,295" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="16" stroke-linejoin="round"/>
+    <!-- Drips -->
+    <path d="M180 830 L180 1030 M448 845 L448 1035 M712 820 L712 1020" stroke="#0D0D0D" stroke-width="16" stroke-linecap="round"/>
+  </g>
+  <!-- Crisp Deck Outlines + Truck Bolt Holes -->
+  <g fill="none" stroke="#0D0D0D" stroke-width="12">
+    <rect x="96" y="122" width="205" height="920" rx="102"/>
+    <rect x="346" y="122" width="205" height="920" rx="102"/>
+    <rect x="596" y="122" width="205" height="920" rx="102"/>
+  </g>
+  <!-- Truck Bolt Dots -->
+  <g fill="#0D0D0D">
+    <circle cx="178" cy="315" r="7"/><circle cx="218" cy="315" r="7"/><circle cx="178" cy="355" r="7"/><circle cx="218" cy="355" r="7"/>
+    <circle cx="428" cy="315" r="7"/><circle cx="468" cy="315" r="7"/><circle cx="428" cy="355" r="7"/><circle cx="468" cy="355" r="7"/>
+    <circle cx="678" cy="315" r="7"/><circle cx="718" cy="315" r="7"/><circle cx="678" cy="355" r="7"/><circle cx="718" cy="355" r="7"/>
+    <circle cx="178" cy="835" r="7"/><circle cx="218" cy="835" r="7"/><circle cx="178" cy="875" r="7"/><circle cx="218" cy="875" r="7"/>
+    <circle cx="428" cy="835" r="7"/><circle cx="468" cy="835" r="7"/><circle cx="428" cy="875" r="7"/><circle cx="468" cy="875" r="7"/>
+    <circle cx="678" cy="835" r="7"/><circle cx="718" cy="835" r="7"/><circle cx="678" cy="875" r="7"/><circle cx="718" cy="875" r="7"/>
+  </g>
+  <text x="450" y="1135" font-family="Arial Black, sans-serif" font-size="30" letter-spacing="4" fill="#F6F2E9" text-anchor="middle">3-DECK MAPLE TRIPTYCH · 1/1</text>
+</svg>

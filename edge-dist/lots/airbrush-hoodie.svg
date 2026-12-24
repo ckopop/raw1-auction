@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <rect width="900" height="1200" fill="#FF3B1F"/>
+  <!-- Street Poster Frame -->
+  <rect x="75" y="75" width="750" height="1050" fill="#F4F1E8" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Heavy Hoodie Offset Shadow -->
+  <path d="M325 225 C355 155 545 155 575 225 L715 335 L785 735 L665 760 L625 530 L635 965 L265 965 L275 530 L235 760 L115 735 L185 335 Z" fill="#0D0D0D" transform="translate(22, 22)"/>
+  <!-- Heavyweight Boxy 600gsm Distressed Hoodie -->
+  <path d="M325 225 C355 155 545 155 575 225 L715 335 L785 735 L665 760 L625 530 L635 965 L265 965 L275 530 L235 760 L115 735 L185 335 Z" fill="#EFECE4" stroke="#0D0D0D" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Hood & Drawstrings -->
+  <path d="M335 235 C375 305 525 305 565 235 C525 182 375 182 335 235 Z" fill="#D5D0C5" stroke="#0D0D0D" stroke-width="12"/>
+  <path d="M405 292 L392 425 M495 292 L508 425" stroke="#0D0D0D" stroke-width="10" stroke-linecap="round"/>
+  <!-- Kangaroo Pocket -->
+  <path d="M320 715 L580 715 L605 885 L295 885 Z" fill="#E4E0D5" stroke="#0D0D0D" stroke-width="12" stroke-linejoin="round"/>
+  <!-- Ribbed Hem & Cuffs -->
+  <rect x="265" y="915" width="370" height="50" fill="#DCD7CA" stroke="#0D0D0D" stroke-width="12"/>
+  <!-- Massive Raw Screenprint + Airbrush Chaos Graphic -->
+  <ellipse cx="450" cy="525" rx="155" ry="145" fill="#1F5BFF" stroke="#0D0D0D" stroke-width="13"/>
+  <polygon points="348,430 375,355 418,402 450,342 482,402 525,355 552,430" fill="#FFD600" stroke="#0D0D0D" stroke-width="11" stroke-linejoin="round"/>
+  <circle cx="395" cy="512" r="42" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="11"/>
+  <circle cx="404" cy="516" r="17" fill="#0D0D0D"/>
+  <circle cx="505" cy="508" r="44" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="11"/>
+  <circle cx="496" cy="512" r="18" fill="#0D0D0D"/>
+  <path d="M352 572 C415 605 485 605 548 572 C536 655 364 655 352 572 Z" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="11"/>
+  <path d="M378 585 L522 585" stroke="#FFFFFF" stroke-width="15" stroke-linecap="round"/>
+  <!-- Airbrush Spray Drips over Pocket -->
+  <path d="M355 660 L355 865 M450 670 L450 935 M542 665 L542 840" stroke="#FF3B1F" stroke-width="13" stroke-linecap="round"/>
+  <!-- Sleeve Tags -->
+  <text x="175" y="545" font-family="Arial Black, sans-serif" font-size="30" fill="#0D0D0D" transform="rotate(-78 175 545)">NO RESTOCK</text>
+  <text x="718" y="545" font-family="Arial Black, sans-serif" font-size="30" fill="#FF3B1F" transform="rotate(78 718 545)">1 OF 1 ONLY</text>
+  <!-- Bottom Stamp -->
+  <rect x="200" y="1012" width="500" height="72" fill="#0D0D0D"/>
+  <text x="450" y="1058" font-family="Arial Black, sans-serif" font-size="28" fill="#C8FF2E" text-anchor="middle">600GSM HEAVY · HAND AIRBRUSHED</text>
+</svg>

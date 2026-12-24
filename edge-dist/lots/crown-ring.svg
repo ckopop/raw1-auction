@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="35%" stop-color="#D4D8E0"/>
+      <stop offset="68%" stop-color="#8A909E"/>
+      <stop offset="100%" stop-color="#EEF0F5"/>
+    </linearGradient>
+    <linearGradient id="silverInner" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#575C68"/>
+      <stop offset="50%" stop-color="#A5ABB8"/>
+      <stop offset="100%" stop-color="#353840"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="1200" fill="#1F5BFF"/>
+  <!-- Brutalist Poster Checkered Strip -->
+  <rect x="0" y="0" width="900" height="82" fill="#0D0D0D"/>
+  <text x="450" y="54" font-family="Arial Black, sans-serif" font-size="28" letter-spacing="5" fill="#FFD600" text-anchor="middle">925 STERLING · HAND ENAMEL · 1/1</text>
+  <!-- Offset White Brutalist Frame -->
+  <rect x="110" y="160" width="700" height="880" fill="#0D0D0D"/>
+  <rect x="88" y="138" width="700" height="880" fill="#F7F4EC" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Heavy Ring Drop Shadow -->
+  <ellipse cx="458" cy="795" rx="225" ry="52" fill="#0D0D0D"/>
+  <!-- Chunky Sterling Silver Ring Band -->
+  <ellipse cx="438" cy="615" rx="215" ry="185" fill="url(#silver)" stroke="#0D0D0D" stroke-width="16"/>
+  <ellipse cx="438" cy="660" rx="125" ry="96" fill="url(#silverInner)" stroke="#0D0D0D" stroke-width="14"/>
+  <ellipse cx="438" cy="680" rx="95" ry="64" fill="#F7F4EC" stroke="#0D0D0D" stroke-width="12"/>
+  <!-- Sculptural Signet Face Plate -->
+  <rect x="275" y="340" width="326" height="235" rx="48" fill="url(#silver)" stroke="#0D0D0D" stroke-width="16"/>
+  <!-- Caution-Yellow Hand-Poured Enamel Well -->
+  <rect x="305" y="368" width="266" height="178" rx="34" fill="#FFD600" stroke="#0D0D0D" stroke-width="12"/>
+  <!-- Crimson Enamel Crown + Mini Grin -->
+  <polygon points="355,442 375,388 415,422 438,376 462,422 502,388 522,442" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="10" stroke-linejoin="round"/>
+  <circle cx="395" cy="482" r="18" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="8"/>
+  <circle cx="398" cy="484" r="7" fill="#0D0D0D"/>
+  <circle cx="480" cy="482" r="18" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="8"/>
+  <circle cx="477" cy="484" r="7" fill="#0D0D0D"/>
+  <path d="M385 516 Q438 542 492 516" fill="none" stroke="#0D0D0D" stroke-width="10" stroke-linecap="round"/>
+  <!-- Chrome Shine Glints -->
+  <polygon points="220,245 235,285 275,300 235,315 220,355 205,315 165,300 205,285" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="7"/>
+  <polygon points="680,260 692,290 722,302 692,314 680,344 668,314 638,302 668,290" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="7"/>
+  <!-- Bottom Stamp -->
+  <text x="438" y="955" font-family="Arial Black, sans-serif" font-size="34" font-weight="900" fill="#0D0D0D" text-anchor="middle">"CROWN GRIN" SIGNET</text>
+</svg>

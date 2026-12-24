@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <rect width="900" height="1200" fill="#C8FF2E"/>
+  <!-- Bold Diagonal Black Street Tape -->
+  <polygon points="0,840 900,680 900,1200 0,1200" fill="#F4F1E8" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Starburst Accent -->
+  <polygon points="735,215 760,275 825,270 775,312 792,375 735,340 678,375 695,312 645,270 710,275" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="10"/>
+  <!-- Hard Shadow Under Custom High-Top -->
+  <path d="M165 445 L425 365 L510 535 C595 570 715 588 765 655 C792 692 785 755 752 792 L162 792 C135 792 125 740 135 670 Z" fill="#0D0D0D" transform="translate(22, 26)"/>
+  <!-- High-Top Leather Sneaker Base -->
+  <path d="M165 445 L425 365 L510 535 C595 570 715 588 765 655 C792 692 785 755 752 792 L162 792 C135 792 125 740 135 670 Z" fill="#FFFDF8" stroke="#0D0D0D" stroke-width="15" stroke-linejoin="round"/>
+  <!-- Chunky Sole + Paint Drips -->
+  <path d="M135 725 L780 725 C782 765 768 796 732 796 L165 796 C140 796 130 765 135 725 Z" fill="#F2EFE6" stroke="#0D0D0D" stroke-width="14"/>
+  <path d="M225 725 L225 795 M365 725 L365 795 M520 725 L520 795 M640 725 L640 795" stroke="#FF3B1F" stroke-width="14"/>
+  <!-- Hand-Painted Heel Panel & Toe Box -->
+  <path d="M165 445 L295 405 L325 725 L135 725 Z" fill="#1F5BFF" stroke="#0D0D0D" stroke-width="12"/>
+  <path d="M565 568 C655 585 735 612 765 655 C778 680 780 705 776 725 L575 725 Z" fill="#FFD600" stroke="#0D0D0D" stroke-width="12"/>
+  <!-- Custom Cartoon Swoosh / Lightning Bolt -->
+  <path d="M235 615 L445 550 L418 612 L620 572 L405 685 L425 628 Z" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="11" stroke-linejoin="round"/>
+  <!-- Slawn-Style Eye Painted on Ankle Collar -->
+  <ellipse cx="265" cy="495" rx="44" ry="38" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="10"/>
+  <circle cx="272" cy="498" r="16" fill="#0D0D0D"/>
+  <!-- Neon Pink Hand-Tied Laces -->
+  <g stroke="#FF3EB5" stroke-width="16" stroke-linecap="round">
+    <line x1="405" y1="425" x2="465" y2="412"/>
+    <line x1="428" y1="468" x2="492" y2="455"/>
+    <line x1="452" y1="512" x2="518" y2="498"/>
+    <line x1="478" y1="556" x2="545" y2="542"/>
+  </g>
+  <g stroke="#0D0D0D" stroke-width="5" stroke-linecap="round">
+    <line x1="405" y1="425" x2="465" y2="412"/>
+    <line x1="428" y1="468" x2="492" y2="455"/>
+    <line x1="452" y1="512" x2="518" y2="498"/>
+    <line x1="478" y1="556" x2="545" y2="542"/>
+  </g>
+  <!-- Paint Splatters -->
+  <circle cx="520" cy="445" r="14" fill="#1F5BFF" stroke="#0D0D0D" stroke-width="5"/>
+  <circle cx="605" cy="485" r="10" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="4"/>
+  <circle cx="345" cy="875" r="18" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="6"/>
+  <!-- Bold Sticker Box -->
+  <rect x="85" y="945" width="730" height="125" fill="#0D0D0D"/>
+  <text x="450" y="1005" font-family="Arial Black, sans-serif" font-size="38" font-weight="900" fill="#C8FF2E" text-anchor="middle">CUSTOM 1/1 HIGH-TOPS</text>
+  <text x="450" y="1046" font-family="monospace" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">US 10 / UK 9 · HAND-PAINTED ANGELUS LEATHER</text>
+</svg>

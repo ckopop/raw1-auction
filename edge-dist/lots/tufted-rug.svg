@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <filter id="rugTex">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.1"/></feComponentTransfer>
+    </filter>
+  </defs>
+  <!-- Raw Concrete Studio Floor -->
+  <rect width="900" height="1200" fill="#DFDCD3"/>
+  <!-- Concrete tile lines -->
+  <line x1="0" y1="400" x2="900" y2="400" stroke="#CCC7BC" stroke-width="4"/>
+  <line x1="0" y1="800" x2="900" y2="800" stroke="#CCC7BC" stroke-width="4"/>
+  <line x1="450" y1="0" x2="450" y2="1200" stroke="#CCC7BC" stroke-width="4"/>
+  <!-- Offset Shadow Under Tufted Rug -->
+  <path d="M450 175 C675 170 795 335 775 550 C760 725 810 815 740 895 C695 945 660 885 628 965 C595 1045 530 1020 505 945 C475 1035 405 1040 375 945 C340 1010 265 980 250 890 C145 840 115 705 125 545 C138 330 245 180 450 175 Z" fill="#0D0D0D" transform="translate(24, 24)"/>
+  <!-- Hand-Tufted Irregular Melting Face Rug Outer Border -->
+  <path d="M450 175 C675 170 795 335 775 550 C760 725 810 815 740 895 C695 945 660 885 628 965 C595 1045 530 1020 505 945 C475 1035 405 1040 375 945 C340 1010 265 980 250 890 C145 840 115 705 125 545 C138 330 245 180 450 175 Z" fill="#FFD600" stroke="#0D0D0D" stroke-width="26" stroke-linejoin="round"/>
+  <!-- Melting Acid-Lime Drip Swirl -->
+  <path d="M180 430 C260 360 355 425 460 385 C585 338 695 400 755 370 C745 255 620 190 450 195 C295 198 195 295 180 430 Z" fill="#C8FF2E" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Oversized Cartoon Eyes -->
+  <ellipse cx="330" cy="485" rx="88" ry="105" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="20"/>
+  <circle cx="352" cy="498" r="38" fill="#0D0D0D"/>
+  <circle cx="366" cy="482" r="12" fill="#FFFFFF"/>
+  <ellipse cx="565" cy="472" rx="94" ry="88" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="20"/>
+  <circle cx="546" cy="478" r="36" fill="#1F5BFF" stroke="#0D0D0D" stroke-width="10"/>
+  <circle cx="546" cy="478" r="16" fill="#0D0D0D"/>
+  <!-- Red Tufted Clown Nose -->
+  <circle cx="450" cy="590" r="46" fill="#FF3B1F" stroke="#0D0D0D" stroke-width="18"/>
+  <!-- Massive Hot-Pink Grin + Chunky White Teeth -->
+  <path d="M225 655 C330 715 570 715 675 655 C665 865 235 865 225 655 Z" fill="#FF3EB5" stroke="#0D0D0D" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M262 678 C355 724 545 724 638 678 L620 756 C520 790 380 790 280 756 Z" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="14"/>
+  <line x1="352" y1="696" x2="346" y2="770" stroke="#0D0D0D" stroke-width="14"/>
+  <line x1="450" y1="704" x2="450" y2="780" stroke="#0D0D0D" stroke-width="14"/>
+  <line x1="548" y1="696" x2="554" y2="770" stroke="#0D0D0D" stroke-width="14"/>
+  <!-- Plush Yarn Texture Overlay -->
+  <rect width="900" height="1200" filter="url(#rugTex)"/>
+  <!-- Corner Spec Label -->
+  <rect x="65" y="1065" width="305" height="68" fill="#0D0D0D"/>
+  <text x="217" y="1110" font-family="Arial Black, sans-serif" font-size="26" font-weight="900" fill="#C8FF2E" text-anchor="middle">TUFTED WOOL · 180CM</text>
+</svg>
