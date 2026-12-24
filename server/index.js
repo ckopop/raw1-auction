@@ -56,7 +56,9 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
+const HOST = process.env.HOST || '0.0.0.0';
 
+app.set('trust proxy', 1);
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
@@ -1210,7 +1212,7 @@ app.use((err, _req, res, _next) => {
   res.status(400).json({ error: err?.message || 'Unexpected server error.' });
 });
 
-app.listen(PORT, '127.0.0.1', () => {
+app.listen(PORT, HOST, () => {
   getDb();
-  console.log(`OCTION™ 1OF1 Auction API listening on http://127.0.0.1:${PORT}`);
+  console.log(`OCTION™ 1OF1 Auction API listening on http://127.0.0.1:${PORT} (host ${HOST})`);
 });

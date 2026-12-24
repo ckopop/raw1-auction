@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: oction-1of1-auction
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PAYSTACK_CURRENCY
+        value: NGN
+      - key: NGN_EXCHANGE_RATE
+        value: "1600"
+      - key: ENABLE_STRIPE
+        value: "false"
