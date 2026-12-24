@@ -2008,13 +2008,65 @@ export class OctionHub extends DurableObject {
   }
 }
 
+const ASSET_REF = '02b1d2559dad99613d8ef6bc6585c7fb97b54e5e';
+const ASSET_ORIGINS = [
+  `https://cdn.jsdelivr.net/gh/ckopop/raw1-auction@${ASSET_REF}/edge-dist`,
+  `https://raw.githubusercontent.com/ckopop/raw1-auction/${ASSET_REF}/edge-dist`,
+];
+
+function guessContentType(pathname) {
+  if (pathname.endsWith('.html')) return 'text/html; charset=utf-8';
+  if (pathname.endsWith('.js')) return 'application/javascript; charset=utf-8';
+  if (pathname.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (pathname.endsWith('.svg')) return 'image/svg+xml';
+  if (pathname.endsWith('.png')) return 'image/png';
+  if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg')) return 'image/jpeg';
+  if (pathname.endsWith('.webp')) return 'image/webp';
+  return 'application/octet-stream';
+}
+
+async function serveEdgeAsset(request, ctx) {
+  const url = new URL(request.url);
+  let assetPath = url.pathname === '/' ? '/index.html' : url.pathname;
+  if (!assetPath.includes('.')) assetPath = '/index.html';
+
+  const cache = caches.default;
+  const cacheKey = new Request(`https://oction-assets.internal/${ASSET_REF}${assetPath}`, {
+    method: 'GET',
+  });
+  const cached = await cache.match(cacheKey);
+  if (cached) return cached;
+
+  for (const base of ASSET_ORIGINS) {
+    try {
+      const upstream = await fetch(`${base}${assetPath}`);
+      if (upstream.ok) {
+        const isHtml = assetPath.endsWith('.html');
+        const headers = new Headers({
+          'Content-Type': guessContentType(assetPath),
+          'Cache-Control': isHtml
+            ? 'public, max-age=300'
+            : 'public, max-age=31536000, immutable',
+        });
+        const resp = new Response(upstream.body, { status: 200, headers });
+        ctx.waitUntil(cache.put(cacheKey, resp.clone()));
+        return resp;
+      }
+    } catch {
+      // try next origin
+    }
+  }
+
+  return new Response('Asset not found', { status: 404 });
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) {
       const stub = env.OCTION_HUB.getByName('main');
       return stub.fetch(request);
     }
-    return env.ASSETS.fetch(request);
+    return serveEdgeAsset(request, ctx);
   },
 };
