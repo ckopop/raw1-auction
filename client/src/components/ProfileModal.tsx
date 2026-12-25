@@ -64,7 +64,7 @@ export function ProfileModal({
       <div className="modal-sheet narrow" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <span className="eyebrow" style={{ background: '#0d0d0d', color: '#c8ff2e' }}>
+            <span className="eyebrow">
               VERIFIED ACCOUNT · TAG {user.paddle}
             </span>
             <h2

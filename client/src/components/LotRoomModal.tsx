@@ -213,9 +213,7 @@ export function LotRoomModal({
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span className="lot-number-tag" style={{ background: '#0d0d0d', color: '#c8ff2e' }}>
-              {lot.lotNumber}
-            </span>
+            <span className="lot-number-tag">{lot.lotNumber}</span>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 700, textTransform: 'uppercase' }}>
               {lot.category} // {lot.edition}
             </span>
@@ -265,13 +263,14 @@ export function LotRoomModal({
                   position: 'absolute',
                   bottom: 12,
                   right: 12,
-                  background: '#0d0d0d',
-                  color: '#c8ff2e',
-                  border: '2px solid #c8ff2e',
+                  background: 'rgba(12,12,14,0.82)',
+                  color: '#f3f1ec',
+                  border: '1px solid rgba(255,255,255,0.16)',
                   fontFamily: 'var(--font-mono)',
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: 700,
                   padding: '5px 10px',
+                  borderRadius: 4,
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 6,
@@ -729,10 +728,7 @@ export function LotRoomModal({
                             </strong>
                             {b.type === 'auto' && <span className="ledger-tag">AUTO</span>}
                             {idx === 0 && (
-                              <span
-                                className="ledger-tag"
-                                style={{ background: 'var(--lime)', color: '#0b0b0e' }}
-                              >
+                              <span className="status-pill emerald" style={{ marginLeft: 6 }}>
                                 LEAD
                               </span>
                             )}

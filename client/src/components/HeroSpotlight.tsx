@@ -59,15 +59,7 @@ export function HeroSpotlight({
             <div className="metric-value">{formatCurrency(lot.currentBid)}</div>
             <div className="metric-sub">
               {lot.bidCount} {lot.bidCount === 1 ? 'bid' : 'bids'} ·{' '}
-              <span
-                style={{
-                  background: lot.reserveMet ? 'var(--lime)' : 'var(--yellow)',
-                  border: '1.5px solid var(--ink)',
-                  padding: '0px 5px',
-                  fontSize: 10.5,
-                  fontFamily: 'var(--font-mono)',
-                }}
-              >
+              <span className={`status-pill ${lot.reserveMet ? 'emerald' : 'amber'}`}>
                 {lot.reserveMet ? 'RESERVE MET' : 'RESERVE LOCKED'}
               </span>
             </div>
