@@ -314,17 +314,18 @@ export function ConsignModal({
           </div>
 
           <div className="field">
-            <label htmlFor="c-dur">Auction Duration (Oction Standard: 3, 5, or 7 Days)</label>
+            <label htmlFor="c-dur">Auction Duration</label>
             <select
               id="c-dur"
               value={durationMinutes}
               onChange={(e) => setDurationMinutes(e.target.value)}
             >
+              <option value="1440">24 Hours (1 Day)</option>
               <option value="4320">3 Days (Standard)</option>
               <option value="7200">5 Days (Standard)</option>
               <option value="10080">7 Days (Standard)</option>
-              <option value="5">5 Minutes (Flash Test)</option>
               <option value="180">3 Hours (Quick Drop)</option>
+              <option value="5">5 Minutes (Flash Test)</option>
             </select>
           </div>
 

@@ -76,6 +76,7 @@ export function LotRoomModal({
   const [floatingPops, setFloatingPops] = useState<{ id: string; emoji: string; left: number }[]>([]);
 
   const countdown = formatCountdown(lot.endTime, now);
+  const isSeller = Boolean(collector && lot.consignorId === collector.id);
   const isLeading = Boolean(collector && lot.leadingBidderId === collector.id);
   const hasBid = Boolean(collector && lot.bids.some((b) => b.bidderId === collector.id));
   const isOutbid = lot.status === 'live' && hasBid && !isLeading;
@@ -460,7 +461,16 @@ export function LotRoomModal({
                 </div>
               )}
 
-              {lot.status === 'live' && (
+              {lot.status === 'live' && isSeller && (
+                <div className="banner-notice amber">
+                  <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div>
+                    <strong>THIS IS YOUR LISTING (SELLER VIEW).</strong> Sellers cannot bid on their own piece. Watch live bids roll in, answer buyer questions in Floor Chat, and track your 90% net payout ({formatCurrency(Math.round(lot.currentBid * 0.9))} at current bid).
+                  </div>
+                </div>
+              )}
+
+              {lot.status === 'live' && !isSeller && (
                 <form onSubmit={handlePlaceBid} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
                   <div className="mode-switch">
                     <button

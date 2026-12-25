@@ -277,6 +277,9 @@ function calculateOrderTotals(hammerPriceUsd, ngnRate = 1600) {
 function executeBid(lot, { bidderId, bidderName, paddle, amount, mode = 'manual' }) {
   const now = Date.now();
   if (lot.status !== 'live') return { ok: false, error: 'This auction lot is no longer open for bidding.' };
+  if (lot.consignorId && lot.consignorId === bidderId) {
+    return { ok: false, error: 'Sellers cannot bid on their own listed piece.' };
+  }
   if (now >= lot.endTime) return { ok: false, error: 'Bidding time for this lot has expired.' };
 
   const numericAmount = Math.round(Number(amount));

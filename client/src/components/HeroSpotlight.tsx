@@ -19,6 +19,7 @@ export function HeroSpotlight({
 }: HeroSpotlightProps) {
   const countdown = formatCountdown(lot.endTime, now);
   const isLeading = lot.leadingBidderId === collectorId;
+  const isSeller = Boolean(collectorId && lot.consignorId === collectorId);
 
   return (
     <section className="hero-card" aria-label="Headliner Drop">
@@ -101,11 +102,16 @@ export function HeroSpotlight({
             <ArrowRight size={15} />
           </button>
 
-          {lot.status === 'live' && !isLeading && (
+          {lot.status === 'live' && !isLeading && !isSeller && (
             <button type="button" className="btn-bronze" onClick={() => onQuickBid(lot)}>
               <Zap size={15} />
               <span>Quick Bid {formatCurrency(lot.nextMinimumBid)}</span>
             </button>
+          )}
+          {isSeller && (
+            <span className="status-pill amber" style={{ padding: '8px 12px', fontSize: 11.5 }}>
+              YOUR LISTING · SELLER VIEW
+            </span>
           )}
         </div>
       </div>
