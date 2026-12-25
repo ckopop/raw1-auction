@@ -45,7 +45,18 @@ import { AuthModal } from './components/AuthModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CertificateModal } from './components/CertificateModal';
 import { OrderTrackingModal } from './components/OrderTrackingModal';
-import { AdminPanel } from './components/AdminPanel';
+import { AdminPortal } from './components/AdminPortal';
+
+function getInitialViewFromUrl(): NavView {
+  try {
+    if (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')) {
+      return 'admin';
+    }
+  } catch {
+    // ignore
+  }
+  return 'catalogue';
+}
 
 function loadSavedTheme(): ThemeMode {
   try {
@@ -98,7 +109,7 @@ export function App() {
   const [liveFloorEnabled, setLiveFloorEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const [activeView, setActiveView] = useState<NavView>('catalogue');
+  const [activeView, setActiveView] = useState<NavView>(getInitialViewFromUrl);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('curated');
@@ -132,19 +143,24 @@ export function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Keep browser URL synced with currently open drop so copying the address bar shares it directly
+  // Keep browser URL synced with /admin or /drop/:id
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.has('payment')) return;
-      const targetPath = activeLotId ? `/drop/${encodeURIComponent(activeLotId)}` : '/';
+      const targetPath =
+        activeView === 'admin'
+          ? '/admin'
+          : activeLotId
+            ? `/drop/${encodeURIComponent(activeLotId)}`
+            : '/';
       if (window.location.pathname !== targetPath || params.has('drop')) {
         window.history.replaceState({}, '', targetPath);
       }
     } catch {
       // ignore history errors
     }
-  }, [activeLotId]);
+  }, [activeLotId, activeView]);
 
   const pushToast = useCallback((notice: Omit<ToastNotice, 'id'>) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -662,6 +678,51 @@ export function App() {
     });
   }
 
+  // Render dedicated standalone Admin Portal when on /admin
+  if (activeView === 'admin') {
+    return (
+      <>
+        <AdminPortal
+          user={user}
+          activity={activity}
+          liveFloorEnabled={liveFloorEnabled}
+          paymentConfig={paymentConfig}
+          now={now}
+          onAuthenticated={handleAuthenticated}
+          onLogout={handleLogout}
+          onToggleLiveFloor={handleToggleLiveFloor}
+          onResetDemo={handleResetDemo}
+          onBackToFloor={() => setActiveView('catalogue')}
+          onOpenDrop={(id) => {
+            setActiveView('catalogue');
+            setActiveLotId(id);
+          }}
+          onOpenOrderTracking={(ord) => {
+            setOrders((prev) =>
+              prev.some((o) => o.id === ord.id)
+                ? prev.map((o) => (o.id === ord.id ? ord : o))
+                : [ord, ...prev]
+            );
+            setTrackingOrderId(ord.id);
+          }}
+          onCatalogueMutated={refreshCatalogue}
+        />
+
+        {trackingOrder && user && (
+          <OrderTrackingModal
+            order={trackingOrder}
+            user={user}
+            now={now}
+            onOrderUpdated={(updated) => {
+              setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+            }}
+            onClose={() => setTrackingOrderId(null)}
+          />
+        )}
+      </>
+    );
+  }
+
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <Header
@@ -747,18 +808,6 @@ export function App() {
               </div>
             )}
           </>
-        ) : activeView === 'admin' && user?.role === 'admin' ? (
-          <AdminPanel
-            onOpenOrderTracking={(ord) => {
-              setOrders((prev) =>
-                prev.some((o) => o.id === ord.id)
-                  ? prev.map((o) => (o.id === ord.id ? ord : o))
-                  : [ord, ...prev]
-              );
-              setTrackingOrderId(ord.id);
-            }}
-            onCatalogueMutated={refreshCatalogue}
-          />
         ) : (
           <CollectorDashboard
             mode={activeView === 'watchlist' ? 'watchlist' : 'collection'}

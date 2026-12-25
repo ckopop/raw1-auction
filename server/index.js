@@ -86,6 +86,9 @@ function requireAuth(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ error: 'Sign in or create an Oction account to continue.' });
   }
+  if (req.user.suspended) {
+    return res.status(403).json({ error: 'This account has been suspended by Oction Admin.' });
+  }
   next();
 }
 
@@ -396,6 +399,9 @@ app.post('/api/auth/login', (req, res) => {
   if (!user || !verifyPassword(cleanPassword, user.passwordHash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
+  if (user.suspended) {
+    return res.status(403).json({ error: 'This account has been suspended by Oction Admin.' });
+  }
 
   const token = signSessionToken(user);
   setSessionCookie(res, token);
@@ -684,14 +690,58 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, (req, res) => {
       pendingPayouts,
       releasedPayouts,
       totalUsers: db.users.length,
+      totalBids: db.lots.reduce((sum, l) => sum + (l.bids?.length || 0), 0),
       activeLots: db.lots.filter((l) => l.status === 'live').length,
       soldLots: db.lots.filter((l) => l.status === 'sold').length,
       unsoldLots: db.lots.filter((l) => l.status === 'unsold').length,
+    },
+    settings: db.settings || {
+      commissionPercent: 10,
+      hubAddress: PLATFORM_HUB_ADDRESS,
+      ngnRate: Number(process.env.NGN_EXCHANGE_RATE || 1600),
     },
     users: db.users.map(sanitizeUser),
     orders: db.orders,
     lots: db.lots.map((l) => sanitizeLotForClient(l, req.user.id)),
   });
+});
+
+app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const target = db.users.find((u) => u.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'User not found.' });
+
+  const { role, suspended } = req.body || {};
+  if (target.id === req.user.id && (role && role !== 'admin' || suspended === true)) {
+    return res.status(400).json({ error: 'You cannot demote or suspend your own admin account.' });
+  }
+  if (role === 'collector' || role === 'creator' || role === 'admin') {
+    target.role = role;
+  }
+  if (typeof suspended === 'boolean') {
+    target.suspended = suspended;
+  }
+  saveDb();
+  res.json({ user: sanitizeUser(target) });
+});
+
+app.patch('/api/admin/settings', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const current = db.settings || {
+    commissionPercent: 10,
+    hubAddress: PLATFORM_HUB_ADDRESS,
+    ngnRate: Number(process.env.NGN_EXCHANGE_RATE || 1600),
+  };
+  const comm = Number(body.commissionPercent);
+  const ngn = Number(body.ngnRate);
+  db.settings = {
+    commissionPercent: Number.isFinite(comm) && comm >= 1 && comm <= 30 ? Math.round(comm) : current.commissionPercent,
+    hubAddress: body.hubAddress && String(body.hubAddress).trim() ? String(body.hubAddress).trim() : current.hubAddress,
+    ngnRate: Number.isFinite(ngn) && ngn >= 100 && ngn <= 10000 ? Math.round(ngn) : current.ngnRate,
+  };
+  saveDb();
+  res.json({ settings: db.settings });
 });
 
 app.post('/api/admin/orders/:id/stage', requireAuth, requireAdmin, (req, res) => {
@@ -749,7 +799,7 @@ app.patch('/api/admin/lots/:id', requireAuth, requireAdmin, (req, res) => {
   const lot = db.lots.find((l) => l.id === req.params.id);
   if (!lot) return res.status(404).json({ error: 'Lot not found.' });
 
-  const { featured, status } = req.body || {};
+  const { featured, status, extendHours } = req.body || {};
   if (typeof featured === 'boolean') {
     if (featured) {
       for (const l of db.lots) l.featured = false;
@@ -758,6 +808,11 @@ app.patch('/api/admin/lots/:id', requireAuth, requireAdmin, (req, res) => {
   }
   if (status === 'live' || status === 'unsold' || status === 'sold') {
     lot.status = status;
+  }
+  if (Number.isFinite(Number(extendHours)) && Number(extendHours) > 0) {
+    const base = Math.max(Date.now(), lot.endTime || Date.now());
+    lot.endTime = base + Number(extendHours) * 60 * 60 * 1000;
+    lot.status = 'live';
   }
   saveDb();
   broadcast('reset', { time: Date.now() });

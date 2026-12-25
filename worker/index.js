@@ -959,7 +959,12 @@ export class OctionHub extends DurableObject {
   }
 
   getPaymentConfig() {
-    const ngnRate = Number(this.env?.NGN_EXCHANGE_RATE || 1600);
+    const settings = this.stateCache?.settings;
+    const ngnRate = Number(settings?.ngnRate || this.env?.NGN_EXCHANGE_RATE || 1600);
+    const commissionRate = settings?.commissionPercent
+      ? Number(settings.commissionPercent) / 100
+      : COMMISSION_RATE;
+    const hubAddress = settings?.hubAddress || PLATFORM_HUB_ADDRESS;
     const stripeEnabled = Boolean(
       this.env?.ENABLE_STRIPE === 'true' && this.env?.STRIPE_SECRET_KEY
     );
@@ -969,8 +974,8 @@ export class OctionHub extends DurableObject {
       paystackLive: Boolean(this.env?.PAYSTACK_SECRET_KEY),
       paystackCurrency: String(this.env?.PAYSTACK_CURRENCY || 'NGN').toUpperCase(),
       ngnRate,
-      commissionRate: COMMISSION_RATE,
-      hubAddress: PLATFORM_HUB_ADDRESS,
+      commissionRate,
+      hubAddress,
     };
   }
 
@@ -1181,7 +1186,9 @@ export class OctionHub extends DurableObject {
     if (!token) return null;
     const claims = await verifySessionToken(token, this.getSecret());
     if (!claims?.sub) return null;
-    return this.getDb().users.find((u) => u.id === claims.sub) || null;
+    const found = this.getDb().users.find((u) => u.id === claims.sub) || null;
+    if (found?.suspended) return null;
+    return found;
   }
 
   buildSessionCookie(token, isHttps) {
@@ -1295,6 +1302,9 @@ export class OctionHub extends DurableObject {
       const found = db.users.find((u) => u.email === cleanEmail);
       if (!found || !(await verifyPassword(cleanPassword, found.passwordHash))) {
         return jsonResp({ error: 'Invalid email or password.' }, 401);
+      }
+      if (found.suspended) {
+        return jsonResp({ error: 'This account has been suspended by Oction Admin.' }, 403);
       }
       const token = await signSessionToken(found, this.getSecret());
       return jsonResp(
@@ -1888,14 +1898,52 @@ export class OctionHub extends DurableObject {
             pendingPayouts: paidOrders.filter((o) => o.payoutStatus !== 'released').reduce((s, o) => s + (o.sellerPayoutUsd || 0), 0),
             releasedPayouts: paidOrders.filter((o) => o.payoutStatus === 'released').reduce((s, o) => s + (o.sellerPayoutUsd || 0), 0),
             totalUsers: db.users.length,
+            totalBids: db.lots.reduce((sum, l) => sum + (l.bids?.length || 0), 0),
             activeLots: db.lots.filter((l) => l.status === 'live').length,
             soldLots: db.lots.filter((l) => l.status === 'sold').length,
             unsoldLots: db.lots.filter((l) => l.status === 'unsold').length,
+          },
+          settings: db.settings || {
+            commissionPercent: 10,
+            hubAddress: PLATFORM_HUB_ADDRESS,
+            ngnRate: Number(this.env?.NGN_EXCHANGE_RATE || 1600),
           },
           users: db.users.map(sanitizeUser),
           orders: db.orders,
           lots: db.lots.map((l) => sanitizeLotForClient(l, user.id)),
         });
+      }
+
+      const adminUserMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+      if (method === 'PATCH' && adminUserMatch) {
+        const target = db.users.find((u) => u.id === decodeURIComponent(adminUserMatch[1]));
+        if (!target) return jsonResp({ error: 'User not found.' }, 404);
+        const body = await request.json().catch(() => ({}));
+        if (target.id === user.id && ((body.role && body.role !== 'admin') || body.suspended === true)) {
+          return jsonResp({ error: 'You cannot demote or suspend your own admin account.' }, 400);
+        }
+        if (body.role === 'collector' || body.role === 'creator' || body.role === 'admin') target.role = body.role;
+        if (typeof body.suspended === 'boolean') target.suspended = body.suspended;
+        this.saveState();
+        return jsonResp({ user: sanitizeUser(target) });
+      }
+
+      if (method === 'PATCH' && pathname === '/api/admin/settings') {
+        const body = await request.json().catch(() => ({}));
+        const cur = db.settings || {
+          commissionPercent: 10,
+          hubAddress: PLATFORM_HUB_ADDRESS,
+          ngnRate: Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+        };
+        const comm = Number(body.commissionPercent);
+        const ngn = Number(body.ngnRate);
+        db.settings = {
+          commissionPercent: Number.isFinite(comm) && comm >= 1 && comm <= 30 ? Math.round(comm) : cur.commissionPercent,
+          hubAddress: body.hubAddress && String(body.hubAddress).trim() ? String(body.hubAddress).trim() : cur.hubAddress,
+          ngnRate: Number.isFinite(ngn) && ngn >= 100 && ngn <= 10000 ? Math.round(ngn) : cur.ngnRate,
+        };
+        this.saveState();
+        return jsonResp({ settings: db.settings });
       }
 
       const adminStageMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/stage$/);
@@ -1992,6 +2040,11 @@ export class OctionHub extends DurableObject {
           }
           if (body.status === 'live' || body.status === 'unsold' || body.status === 'sold') {
             lot.status = body.status;
+          }
+          if (Number.isFinite(Number(body.extendHours)) && Number(body.extendHours) > 0) {
+            const base = Math.max(Date.now(), lot.endTime || Date.now());
+            lot.endTime = base + Number(body.extendHours) * 60 * 60 * 1000;
+            lot.status = 'live';
           }
           this.saveState();
           this.broadcast('reset', { time: Date.now() });

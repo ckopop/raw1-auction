@@ -1,6 +1,7 @@
 import type {
   ActivityItem,
   AdminOverview,
+  AdminSettings,
   ChatComment,
   DeliveryStage,
   Lot,
@@ -158,7 +159,7 @@ export async function adminAdvanceOrderStage(
 
 export async function adminUpdateLot(
   lotId: string,
-  payload: { featured?: boolean; status?: 'live' | 'sold' | 'unsold' }
+  payload: { featured?: boolean; status?: 'live' | 'sold' | 'unsold'; extendHours?: number }
 ) {
   const res = await apiFetch(`/api/admin/lots/${encodeURIComponent(lotId)}`, {
     method: 'PATCH',
@@ -166,6 +167,27 @@ export async function adminUpdateLot(
     body: JSON.stringify(payload),
   });
   return handleJson<{ lot: Lot }>(res);
+}
+
+export async function adminUpdateUser(
+  userId: string,
+  payload: { role?: 'collector' | 'creator' | 'admin'; suspended?: boolean }
+) {
+  const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ user: UserAccount }>(res);
+}
+
+export async function adminUpdateSettings(payload: Partial<AdminSettings>) {
+  const res = await apiFetch('/api/admin/settings', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ settings: AdminSettings }>(res);
 }
 
 export async function adminSettleLot(lotId: string) {

@@ -1,0 +1,1042 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Ban,
+  CheckCircle2,
+  Clock,
+  DollarSign,
+  ExternalLink,
+  Gavel,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Package,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Settings,
+  Shield,
+  Star,
+  Trash2,
+  Truck,
+  Users,
+} from 'lucide-react';
+import {
+  adminAdvanceOrderStage,
+  adminDeleteLot,
+  adminSettleLot,
+  adminUpdateLot,
+  adminUpdateSettings,
+  adminUpdateUser,
+  fetchAdminOverview,
+  loginAccount,
+} from '../api';
+import type {
+  ActivityItem,
+  AdminOverview,
+  DeliveryStage,
+  OrderRecord,
+  PaymentConfig,
+  UserAccount,
+} from '../types';
+import { formatCurrency, formatRelativeTime } from '../utils/format';
+
+interface AdminPortalProps {
+  user: UserAccount | null;
+  activity: ActivityItem[];
+  liveFloorEnabled: boolean;
+  paymentConfig: PaymentConfig;
+  now: number;
+  onAuthenticated: (u: UserAccount) => Promise<void>;
+  onLogout: () => Promise<void>;
+  onToggleLiveFloor: () => Promise<void>;
+  onResetDemo: () => Promise<void>;
+  onBackToFloor: () => void;
+  onOpenDrop: (lotId: string) => void;
+  onOpenOrderTracking: (order: OrderRecord) => void;
+  onCatalogueMutated: () => Promise<void>;
+}
+
+type AdminSection = 'overview' | 'orders' | 'listings' | 'users' | 'settings';
+
+export function AdminPortal({
+  user,
+  activity,
+  liveFloorEnabled,
+  paymentConfig,
+  now,
+  onAuthenticated,
+  onLogout,
+  onToggleLiveFloor,
+  onResetDemo,
+  onBackToFloor,
+  onOpenDrop,
+  onOpenOrderTracking,
+  onCatalogueMutated,
+}: AdminPortalProps) {
+  const [section, setSection] = useState<AdminSection>('overview');
+  const [data, setData] = useState<AdminOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Admin Login Gate state
+  const [loginEmail, setLoginEmail] = useState('okeke@oction.club');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // Filters
+  const [listingQuery, setListingQuery] = useState('');
+  const [listingStatus, setListingStatus] = useState<'all' | 'live' | 'sold' | 'unsold'>('all');
+  const [orderFilter, setOrderFilter] = useState<'all' | 'action_needed' | 'delivered'>('all');
+  const [userQuery, setUserQuery] = useState('');
+
+  // Custom dispatch tracking inputs per order
+  const [dispatchInputs, setDispatchInputs] = useState<Record<string, { carrier: string; tracking: string }>>({});
+
+  // Settings form state
+  const [commissionPct, setCommissionPct] = useState('10');
+  const [hubAddress, setHubAddress] = useState(paymentConfig.hubAddress);
+  const [ngnRate, setNgnRate] = useState(String(paymentConfig.ngnRate));
+
+  const isAdmin = user?.role === 'admin';
+
+  const load = useCallback(async () => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
+    setError(null);
+    try {
+      const res = await fetchAdminOverview();
+      setData(res);
+      if (res.settings) {
+        setCommissionPct(String(res.settings.commissionPercent));
+        setHubAddress(res.settings.hubAddress);
+        setNgnRate(String(res.settings.ngnRate));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load admin overview.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  function flashNotice(msg: string) {
+    setNotice(msg);
+    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3500);
+  }
+
+  async function handleAdminSignIn(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setAuthLoading(true);
+    try {
+      const res = await loginAccount({ email: loginEmail, password: loginPassword });
+      if (res.user.role !== 'admin') {
+        setError('This account does not have Admin permissions.');
+        return;
+      }
+      await onAuthenticated(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Admin sign-in failed.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleDemoAdminSignIn() {
+    setError(null);
+    setAuthLoading(true);
+    try {
+      const res = await loginAccount({ email: 'okeke@oction.club', password: 'octiondemo' });
+      await onAuthenticated(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Demo admin sign-in failed.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  // ---- Admin Gate when not signed in as Admin ----
+  if (!isAdmin) {
+    return (
+      <div className="admin-gate-wrap">
+        <div className="admin-gate-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <span className="eyebrow">
+              <Lock size={12} />
+              <span>OCTION™ ADMIN PORTAL</span>
+            </span>
+            <button type="button" className="btn-secondary" style={{ padding: '5px 10px', fontSize: 11 }} onClick={onBackToFloor}>
+              <ArrowLeft size={12} />
+              <span>Floor</span>
+            </button>
+          </div>
+
+          <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 800, textTransform: 'uppercase', margin: '0 0 6px' }}>
+            Admin Sign In
+          </h1>
+          <p style={{ margin: '0 0 20px', fontSize: 13, color: 'var(--ink-muted)' }}>
+            {user
+              ? `Signed in as ${user.name} (${user.role}). Switch to an administrator account to manage Oction listings, Hub deliveries, payouts, and users.`
+              : 'Sign in with an administrator account to access Oction Hub logistics, revenue metrics, listings, and user moderation.'}
+          </p>
+
+          <form onSubmit={handleAdminSignIn} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="field">
+              <label htmlFor="adm-email">Admin Email</label>
+              <input
+                id="adm-email"
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="adm-pass">Password</label>
+              <input
+                id="adm-pass"
+                type="password"
+                required
+                placeholder="Enter admin password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+              />
+            </div>
+
+            {error && <div className="banner-notice live">{error}</div>}
+
+            <button type="submit" className="btn-primary" disabled={authLoading} style={{ width: '100%' }}>
+              <Shield size={14} />
+              <span>{authLoading ? 'Verifying…' : 'Enter Admin Portal'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={authLoading}
+              onClick={handleDemoAdminSignIn}
+              style={{ width: '100%' }}
+            >
+              <span>Quick Sign In · Demo Founder (@okeke.raw)</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- Admin Actions ----
+  async function handleAdvanceStage(order: OrderRecord, stage: DeliveryStage) {
+    setBusyId(order.id);
+    setError(null);
+    try {
+      const custom = dispatchInputs[order.id];
+      await adminAdvanceOrderStage(order.id, {
+        stage,
+        carrier: custom?.carrier || undefined,
+        trackingNumber: custom?.tracking || undefined,
+      });
+      await load();
+      await onCatalogueMutated();
+      flashNotice(`Updated ${order.lotNumber} → ${stage.replace(/_/g, ' ').toUpperCase()}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Stage update failed.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSettleLot(lotId: string) {
+    setBusyId(lotId);
+    setError(null);
+    try {
+      await adminSettleLot(lotId);
+      await load();
+      await onCatalogueMutated();
+      flashNotice('Auction hammered and winner settled.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to end auction.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleExtendLot(lotId: string) {
+    setBusyId(lotId);
+    try {
+      await adminUpdateLot(lotId, { extendHours: 24 });
+      await load();
+      await onCatalogueMutated();
+      flashNotice('Extended auction timer by +24 hours.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleFeatured(lotId: string, currentlyFeatured: boolean) {
+    setBusyId(lotId);
+    try {
+      await adminUpdateLot(lotId, { featured: !currentlyFeatured });
+      await load();
+      await onCatalogueMutated();
+      flashNotice(currentlyFeatured ? 'Removed Headliner status.' : 'Set as Headliner drop.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteLot(lotId: string, lotNumber: string) {
+    setBusyId(lotId);
+    try {
+      await adminDeleteLot(lotId);
+      await load();
+      await onCatalogueMutated();
+      flashNotice(`Removed ${lotNumber} from the floor.`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleUserRole(userId: string, role: 'collector' | 'creator' | 'admin') {
+    setBusyId(userId);
+    setError(null);
+    try {
+      await adminUpdateUser(userId, { role });
+      await load();
+      flashNotice(`Updated user role to ${role.toUpperCase()}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update role.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleSuspend(target: UserAccount) {
+    setBusyId(target.id);
+    setError(null);
+    try {
+      await adminUpdateUser(target.id, { suspended: !target.suspended });
+      await load();
+      flashNotice(target.suspended ? `Restored ${target.name}.` : `Suspended ${target.name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update account status.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSaveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyId('settings');
+    setError(null);
+    try {
+      await adminUpdateSettings({
+        commissionPercent: Number(commissionPct),
+        hubAddress,
+        ngnRate: Number(ngnRate),
+      });
+      await load();
+      flashNotice('Platform settings saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save settings.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const filteredLots = useMemo(() => {
+    if (!data) return [];
+    let list = data.lots;
+    if (listingStatus !== 'all') list = list.filter((l) => l.status === listingStatus);
+    if (listingQuery.trim()) {
+      const q = listingQuery.toLowerCase();
+      list = list.filter(
+        (l) =>
+          l.title.toLowerCase().includes(q) ||
+          l.lotNumber.toLowerCase().includes(q) ||
+          l.creator.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [data, listingStatus, listingQuery]);
+
+  const filteredOrders = useMemo(() => {
+    if (!data) return [];
+    if (orderFilter === 'action_needed') {
+      return data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered');
+    }
+    if (orderFilter === 'delivered') {
+      return data.orders.filter((o) => o.deliveryStage === 'delivered');
+    }
+    return data.orders;
+  }, [data, orderFilter]);
+
+  const filteredUsers = useMemo(() => {
+    if (!data) return [];
+    if (!userQuery.trim()) return data.users;
+    const q = userQuery.toLowerCase();
+    return data.users.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.paddle.toLowerCase().includes(q) ||
+        u.city.toLowerCase().includes(q)
+    );
+  }, [data, userQuery]);
+
+  const actionQueueCount = data
+    ? data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered').length
+    : 0;
+
+  return (
+    <div className="admin-shell">
+      {/* Left Sidebar */}
+      <aside className="admin-sidebar">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <span className="brand-wordmark" style={{ fontSize: 20 }}>OCTION™</span>
+            <span className="status-pill neutral">ADMIN</span>
+          </div>
+          <div className="brand-sub">OPERATIONS & HUB PORTAL</div>
+        </div>
+
+        <nav className="admin-nav" aria-label="Admin Portal sections">
+          <button
+            type="button"
+            className={`admin-nav-btn ${section === 'overview' ? 'active' : ''}`}
+            onClick={() => setSection('overview')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <LayoutDashboard size={15} />
+              Overview
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-btn ${section === 'orders' ? 'active' : ''}`}
+            onClick={() => setSection('orders')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <Truck size={15} />
+              Orders & Hub
+            </span>
+            {actionQueueCount > 0 && <span className="nav-badge alert">{actionQueueCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-btn ${section === 'listings' ? 'active' : ''}`}
+            onClick={() => setSection('listings')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <Package size={15} />
+              Listings
+            </span>
+            <span className="nav-badge">{data?.lots.length ?? 0}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-btn ${section === 'users' ? 'active' : ''}`}
+            onClick={() => setSection('users')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <Users size={15} />
+              Users
+            </span>
+            <span className="nav-badge">{data?.users.length ?? 0}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-btn ${section === 'settings' ? 'active' : ''}`}
+            onClick={() => setSection('settings')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <Settings size={15} />
+              Settings
+            </span>
+          </button>
+        </nav>
+
+        <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+          <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            <strong style={{ color: 'var(--ink)' }}>{user.name}</strong> · {user.paddle}
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>{user.email}</div>
+          </div>
+
+          <button type="button" className="btn-secondary" style={{ width: '100%' }} onClick={onBackToFloor}>
+            <ArrowLeft size={13} />
+            <span>Back to Live Floor</span>
+          </button>
+
+          <button type="button" className="btn-secondary" style={{ width: '100%' }} onClick={onLogout}>
+            <LogOut size={13} />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="admin-main">
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 22 }}>
+          <div>
+            <h1 className="section-heading" style={{ fontSize: 26 }}>
+              {section === 'overview' && 'Platform Overview'}
+              {section === 'orders' && 'Orders, Hub Inspection & Payouts'}
+              {section === 'listings' && 'Listings & Auction Control'}
+              {section === 'users' && 'User & Role Management'}
+              {section === 'settings' && 'Platform Settings & Fees'}
+            </h1>
+            <p className="section-sub">
+              OCTION™ CONTROL CENTER · 10% COMMISSION · PLATFORM-CONTROLLED HUB LOGISTICS
+            </p>
+          </div>
+
+          <button type="button" className="btn-secondary" onClick={load}>
+            <RefreshCw size={13} />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {notice && (
+          <div className="banner-notice emerald" style={{ marginBottom: 18 }}>
+            <CheckCircle2 size={16} />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {error && (
+          <div className="banner-notice live" style={{ marginBottom: 18 }}>
+            <span>{error}</span>
+          </div>
+        )}
+
+        {loading || !data ? (
+          <div className="empty-card">
+            <h3>Loading Admin Portal…</h3>
+          </div>
+        ) : (
+          <>
+            {/* ---- 1. OVERVIEW ---- */}
+            {section === 'overview' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <div className="metric-label">Platform Revenue (10% + Handling)</div>
+                    <div className="metric-value" style={{ color: 'var(--emerald)' }}>
+                      {formatCurrency(data.stats.platformRevenue)}
+                    </div>
+                    <div className="metric-sub">Paid GMV: {formatCurrency(data.stats.totalGmv)}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="metric-label">Seller Payouts Held</div>
+                    <div className="metric-value">{formatCurrency(data.stats.pendingPayouts)}</div>
+                    <div className="metric-sub">90% released upon delivery</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="metric-label">Seller Payouts Released</div>
+                    <div className="metric-value">{formatCurrency(data.stats.releasedPayouts)}</div>
+                    <div className="metric-sub">Completed Hub deliveries</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="metric-label">Floor Activity</div>
+                    <div className="metric-value">{data.stats.activeLots} Live / {data.stats.soldLots} Sold</div>
+                    <div className="metric-sub">
+                      {data.stats.totalUsers} users · {data.stats.totalBids ?? 0} total bids
+                    </div>
+                  </div>
+                </div>
+
+                {/* Hub Action Queue */}
+                <div className="admin-panel-card">
+                  <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="metric-label" style={{ margin: 0 }}>HUB ACTION QUEUE ({actionQueueCount})</span>
+                    <button type="button" className="btn-secondary" style={{ padding: '5px 10px', fontSize: 11 }} onClick={() => setSection('orders')}>
+                      Manage All Orders
+                    </button>
+                  </div>
+                  {actionQueueCount === 0 ? (
+                    <div style={{ padding: 24, fontSize: 13, color: 'var(--ink-muted)' }}>
+                      No paid orders currently waiting at the Oction Hub.
+                    </div>
+                  ) : (
+                    <div className="admin-table-wrap">
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>Order / Drop</th>
+                            <th>Buyer / Seller</th>
+                            <th>Stage</th>
+                            <th>Oction Rev</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.orders
+                            .filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered')
+                            .map((ord) => (
+                              <tr key={ord.id}>
+                                <td>
+                                  <strong>{ord.lotNumber}</strong> · {ord.lotTitle}
+                                </td>
+                                <td style={{ color: 'var(--ink-muted)' }}>
+                                  {ord.buyerName} ← {ord.sellerName}
+                                </td>
+                                <td>
+                                  <span className="status-pill amber">{ord.deliveryStage.replace(/_/g, ' ')}</span>
+                                </td>
+                                <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                                  {formatCurrency(ord.platformRevenueUsd)}
+                                </td>
+                                <td>
+                                  <button type="button" className="btn-primary" style={{ padding: '6px 11px', fontSize: 11 }} onClick={() => setSection('orders')}>
+                                    Process Hub
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Recent Floor Activity */}
+                <div className="admin-panel-card">
+                  <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)' }}>
+                    <span className="metric-label" style={{ margin: 0 }}>RECENT FLOOR EVENTS</span>
+                  </div>
+                  <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {activity.slice(0, 8).map((a) => (
+                      <div key={a.id} className="ledger-row">
+                        <span style={{ fontSize: 13 }}>{a.message}</span>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-subtle)', flexShrink: 0 }}>
+                          {formatRelativeTime(a.timestamp, now)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ---- 2. ORDERS & HUB ---- */}
+            {section === 'orders' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {(['all', 'action_needed', 'delivered'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      className={`chip ${orderFilter === f ? 'active' : ''}`}
+                      onClick={() => setOrderFilter(f)}
+                    >
+                      {f === 'all' ? `All Orders (${data.orders.length})` : f === 'action_needed' ? `Needs Hub Action (${actionQueueCount})` : 'Delivered & Paid Out'}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredOrders.length === 0 ? (
+                  <div className="empty-card">
+                    <h3>No Orders in This View</h3>
+                    <p>Hammer a live listing from the Listings section and complete Paystack checkout to process an order through the Hub.</p>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    {filteredOrders.map((ord) => {
+                      const disp = dispatchInputs[ord.id] || { carrier: ord.carrier || 'DHL Express', tracking: '' };
+                      return (
+                        <div key={ord.id} className="admin-panel-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                            <div>
+                              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+                                <span className="lot-number-tag">{ord.lotNumber}</span>
+                                <span className={`status-pill ${ord.status === 'paid' ? 'emerald' : 'amber'}`}>
+                                  {ord.deliveryStage.replace(/_/g, ' ')}
+                                </span>
+                                <span className="status-pill neutral">PAYOUT: {ord.payoutStatus}</span>
+                              </div>
+                              <div style={{ fontFamily: 'var(--font-display)', fontSize: 17, fontWeight: 700, textTransform: 'uppercase' }}>
+                                {ord.lotTitle}
+                              </div>
+                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                                Order {ord.id} · Buyer {ord.buyerName} ({ord.buyerPaddle}) · Seller {ord.sellerName}
+                              </div>
+                            </div>
+
+                            <div style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                              <div>Hammer: <strong>{formatCurrency(ord.subtotalUsd)}</strong></div>
+                              <div style={{ color: 'var(--emerald)' }}>Oction Rev (10% + Handling): <strong>{formatCurrency(ord.platformRevenueUsd)}</strong></div>
+                              <div style={{ color: 'var(--ink-muted)' }}>Seller Net (90%): {formatCurrency(ord.sellerPayoutUsd)}</div>
+                            </div>
+                          </div>
+
+                          {/* Custom carrier/tracking input when inspecting at Hub */}
+                          {ord.deliveryStage === 'hub_inspecting' && (
+                            <div className="form-grid-2" style={{ background: 'var(--surface-alt)', padding: 12, borderRadius: 'var(--radius-sm)' }}>
+                              <div className="field">
+                                <label>Carrier</label>
+                                <input
+                                  value={disp.carrier}
+                                  onChange={(e) =>
+                                    setDispatchInputs((prev) => ({
+                                      ...prev,
+                                      [ord.id]: { ...disp, carrier: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <div className="field">
+                                <label>Outbound Tracking # (optional — auto-generates)</label>
+                                <input
+                                  placeholder="e.g. DHL-9940281"
+                                  value={disp.tracking}
+                                  onChange={(e) =>
+                                    setDispatchInputs((prev) => ({
+                                      ...prev,
+                                      [ord.id]: { ...disp, tracking: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                            <button type="button" className="btn-secondary" onClick={() => onOpenOrderTracking(ord)}>
+                              Tracking & Delivery Chat ({(ord.messages || []).length})
+                            </button>
+
+                            {ord.status === 'paid' && (ord.deliveryStage === 'paid' || ord.deliveryStage === 'seller_shipped_to_hub') && (
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                disabled={busyId === ord.id}
+                                onClick={() => handleAdvanceStage(ord, 'hub_inspecting')}
+                              >
+                                <CheckCircle2 size={14} />
+                                <span>Confirm Hub Receipt & Inspect</span>
+                              </button>
+                            )}
+
+                            {ord.deliveryStage === 'hub_inspecting' && (
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                disabled={busyId === ord.id}
+                                onClick={() => handleAdvanceStage(ord, 'shipped_to_buyer')}
+                              >
+                                <Truck size={14} />
+                                <span>Generate Label & Ship to Buyer</span>
+                              </button>
+                            )}
+
+                            {ord.deliveryStage === 'shipped_to_buyer' && (
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                disabled={busyId === ord.id}
+                                onClick={() => handleAdvanceStage(ord, 'delivered')}
+                              >
+                                <DollarSign size={14} />
+                                <span>Mark Delivered & Release 90% Payout</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ---- 3. LISTINGS ---- */}
+            {section === 'listings' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {(['all', 'live', 'sold', 'unsold'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        className={`chip ${listingStatus === st ? 'active' : ''}`}
+                        onClick={() => setListingStatus(st)}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="search-box">
+                    <Search size={14} />
+                    <input
+                      type="search"
+                      placeholder="Filter drop, title, artist…"
+                      value={listingQuery}
+                      onChange={(e) => setListingQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="admin-panel-card">
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>Piece</th>
+                          <th>Status</th>
+                          <th>Bid / Bids</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredLots.map((lot) => (
+                          <tr key={lot.id}>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                <img
+                                  src={lot.imageUrl}
+                                  alt={lot.title}
+                                  style={{ width: 42, height: 54, objectFit: 'cover', borderRadius: 4, border: '1px solid var(--border)' }}
+                                />
+                                <div>
+                                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-subtle)' }}>
+                                    {lot.lotNumber} · {lot.category}
+                                  </div>
+                                  <div style={{ fontWeight: 700 }}>{lot.title}</div>
+                                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{lot.creator}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span className={`status-pill ${lot.status === 'live' ? 'emerald' : lot.status === 'sold' ? 'amber' : 'neutral'}`}>
+                                {lot.status}
+                              </span>
+                            </td>
+                            <td style={{ fontFamily: 'var(--font-mono)' }}>
+                              <strong>{formatCurrency(lot.currentBid)}</strong>
+                              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{lot.bidCount} bids</div>
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                {lot.status === 'live' && (
+                                  <button
+                                    type="button"
+                                    className="btn-primary"
+                                    style={{ padding: '5px 9px', fontSize: 11 }}
+                                    disabled={busyId === lot.id}
+                                    onClick={() => handleSettleLot(lot.id)}
+                                  >
+                                    <Gavel size={12} />
+                                    <span>Hammer</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ padding: '5px 9px', fontSize: 11 }}
+                                  disabled={busyId === lot.id}
+                                  onClick={() => handleExtendLot(lot.id)}
+                                >
+                                  <Clock size={12} />
+                                  <span>+24h</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ padding: '5px 9px', fontSize: 11 }}
+                                  disabled={busyId === lot.id}
+                                  onClick={() => handleToggleFeatured(lot.id, lot.featured)}
+                                >
+                                  <Star size={12} fill={lot.featured ? 'currentColor' : 'none'} />
+                                  <span>{lot.featured ? 'Headliner' : 'Feature'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ padding: '5px 9px', fontSize: 11 }}
+                                  onClick={() => onOpenDrop(lot.id)}
+                                  title="Open drop room"
+                                >
+                                  <ExternalLink size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ padding: '5px 9px', fontSize: 11, color: 'var(--live)' }}
+                                  disabled={busyId === lot.id}
+                                  onClick={() => handleDeleteLot(lot.id, lot.lotNumber)}
+                                  title="Delete listing"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ---- 4. USERS ---- */}
+            {section === 'users' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div className="search-box">
+                  <Search size={14} />
+                  <input
+                    type="search"
+                    placeholder="Search handle, email, tag, city…"
+                    value={userQuery}
+                    onChange={(e) => setUserQuery(e.target.value)}
+                  />
+                </div>
+
+                <div className="admin-panel-card">
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>Tag & Handle</th>
+                          <th>Email</th>
+                          <th>City</th>
+                          <th>Role</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredUsers.map((u) => {
+                          const isSelf = u.id === user.id;
+                          return (
+                            <tr key={u.id}>
+                              <td>
+                                <span className="ledger-paddle">{u.paddle}</span>
+                                <strong>{u.name}</strong> {isSelf && <span style={{ fontSize: 11, color: 'var(--ink-subtle)' }}>(You)</span>}
+                              </td>
+                              <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-muted)' }}>{u.email}</td>
+                              <td>{u.city}</td>
+                              <td>
+                                <select
+                                  className="select-pill"
+                                  style={{ padding: '5px 8px', fontSize: 11.5 }}
+                                  disabled={isSelf || busyId === u.id}
+                                  value={u.role}
+                                  onChange={(e) => handleUserRole(u.id, e.target.value as 'collector' | 'creator' | 'admin')}
+                                >
+                                  <option value="collector">Collector</option>
+                                  <option value="creator">Creator</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  disabled={isSelf || busyId === u.id}
+                                  style={{
+                                    padding: '5px 10px',
+                                    fontSize: 11,
+                                    color: u.suspended ? 'var(--emerald)' : 'var(--live)',
+                                  }}
+                                  onClick={() => handleToggleSuspend(u)}
+                                >
+                                  <Ban size={12} />
+                                  <span>{u.suspended ? 'Restore' : 'Suspend'}</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ---- 5. SETTINGS ---- */}
+            {section === 'settings' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 680 }}>
+                <form onSubmit={handleSaveSettings} className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <div className="metric-label">OCTION ECONOMICS & HUB LOGISTICS</div>
+
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="set-comm">Platform Commission (%)</label>
+                      <input
+                        id="set-comm"
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={commissionPct}
+                        onChange={(e) => setCommissionPct(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="set-ngn">NGN Exchange Rate (₦ per $1)</label>
+                      <input
+                        id="set-ngn"
+                        type="number"
+                        min={100}
+                        max={10000}
+                        value={ngnRate}
+                        onChange={(e) => setNgnRate(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="set-hub">Designated Oction Verification Hub Address</label>
+                    <input
+                      id="set-hub"
+                      value={hubAddress}
+                      onChange={(e) => setHubAddress(e.target.value)}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6 }}>
+                    <span className={`status-pill ${paymentConfig.paystackLive ? 'emerald' : 'amber'}`}>
+                      Paystack: {paymentConfig.paystackLive ? 'Live Key Active' : 'Test Sandbox Mode'}
+                    </span>
+                    <button type="submit" className="btn-primary" disabled={busyId === 'settings'}>
+                      <Save size={14} />
+                      <span>{busyId === 'settings' ? 'Saving…' : 'Save Settings'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div className="metric-label">FLOOR CONTROLS & TESTING</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    <button type="button" className="btn-secondary" onClick={onToggleLiveFloor}>
+                      <Radio size={14} />
+                      <span>Demo Auto-Bids: {liveFloorEnabled ? 'ON' : 'OFF'}</span>
+                    </button>
+                    <button type="button" className="btn-secondary" style={{ color: 'var(--live)' }} onClick={onResetDemo}>
+                      <RotateCcw size={14} />
+                      <span>Reset Demo Floor Catalogue</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

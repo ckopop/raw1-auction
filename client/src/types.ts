@@ -102,6 +102,7 @@ export interface UserAccount {
   paddle: string;
   city: string;
   role: 'collector' | 'creator' | 'admin';
+  suspended?: boolean;
   createdAt: number;
 }
 
@@ -181,6 +182,12 @@ export interface OrderRecord {
   paidAt: number | null;
 }
 
+export interface AdminSettings {
+  commissionPercent: number;
+  hubAddress: string;
+  ngnRate: number;
+}
+
 export interface AdminOverview {
   stats: {
     totalGmv: number;
@@ -188,10 +195,12 @@ export interface AdminOverview {
     pendingPayouts: number;
     releasedPayouts: number;
     totalUsers: number;
+    totalBids?: number;
     activeLots: number;
     soldLots: number;
     unsoldLots: number;
   };
+  settings?: AdminSettings;
   users: UserAccount[];
   orders: OrderRecord[];
   lots: Lot[];
