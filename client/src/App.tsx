@@ -57,6 +57,18 @@ function loadSavedTheme(): ThemeMode {
   return 'warehouse';
 }
 
+function getInitialDropIdFromUrl(): string | null {
+  try {
+    const pathMatch = window.location.pathname.match(/^\/drop\/([^/]+)$/);
+    if (pathMatch) return decodeURIComponent(pathMatch[1]);
+    const param = new URLSearchParams(window.location.search).get('drop');
+    if (param) return param;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   stripeLive: false,
   stripeEnabled: false,
@@ -92,7 +104,7 @@ export function App() {
   const [sortBy, setSortBy] = useState<SortOption>('curated');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [activeLotId, setActiveLotId] = useState<string | null>(null);
+  const [activeLotId, setActiveLotId] = useState<string | null>(getInitialDropIdFromUrl);
   const [showConsign, setShowConsign] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [authModal, setAuthModal] = useState<{
@@ -119,6 +131,20 @@ export function App() {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Keep browser URL synced with currently open drop so copying the address bar shares it directly
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('payment')) return;
+      const targetPath = activeLotId ? `/drop/${encodeURIComponent(activeLotId)}` : '/';
+      if (window.location.pathname !== targetPath || params.has('drop')) {
+        window.history.replaceState({}, '', targetPath);
+      }
+    } catch {
+      // ignore history errors
+    }
+  }, [activeLotId]);
 
   const pushToast = useCallback((notice: Omit<ToastNotice, 'id'>) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -748,6 +774,14 @@ export function App() {
             onOpenCertificate={(l) => setCertificateLot(l)}
             onOpenAuth={openAuthModal}
             onBrowseCatalogue={() => setActiveView('catalogue')}
+            onDropShared={(lot, url) =>
+              pushToast({
+                tone: 'success',
+                title: `Share Link Copied · ${lot.lotNumber}`,
+                detail: url,
+                lotId: lot.id,
+              })
+            }
           />
         )}
       </main>
@@ -772,6 +806,14 @@ export function App() {
             setCheckoutLot(l);
           }}
           onOpenCertificate={(l) => setCertificateLot(l)}
+          onDropShared={(lot, url) =>
+            pushToast({
+              tone: 'success',
+              title: `Share Link Copied · ${lot.lotNumber}`,
+              detail: url,
+              lotId: lot.id,
+            })
+          }
         />
       )}
 

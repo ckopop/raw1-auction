@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Award,
+  Check,
   CheckCircle2,
   CreditCard,
   DollarSign,
@@ -9,10 +10,12 @@ import {
   Heart,
   LogIn,
   Plus,
+  Share2,
   Truck,
 } from 'lucide-react';
 import type { Lot, OrderRecord, UserAccount } from '../types';
 import { formatCurrency } from '../utils/format';
+import { buildDropUrl, copyDropLink, getWhatsAppShareUrl } from '../utils/share';
 import { LotCard } from './LotCard';
 
 interface CollectorDashboardProps {
@@ -29,6 +32,7 @@ interface CollectorDashboardProps {
   onOpenCertificate: (lot: Lot) => void;
   onOpenAuth: (tab?: 'login' | 'register', reason?: string) => void;
   onBrowseCatalogue: () => void;
+  onDropShared?: (lot: Lot, url: string) => void;
 }
 
 export function CollectorDashboard({
@@ -45,9 +49,11 @@ export function CollectorDashboard({
   onOpenCertificate,
   onOpenAuth,
   onBrowseCatalogue,
+  onDropShared,
 }: CollectorDashboardProps) {
   const [subTab, setSubTab] = useState<'bidding' | 'won' | 'consigned'>('bidding');
   const [sellerStatusFilter, setSellerStatusFilter] = useState<'all' | 'live' | 'sold' | 'unsold'>('all');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   if (!user) {
     return (
@@ -342,6 +348,36 @@ export function CollectorDashboard({
                     </div>
                     <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
                       Hammer {formatCurrency(lot.currentBid)} − 10% Oction fee ({formatCurrency(commEst)})
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ flex: 1, padding: '6px 8px', fontSize: 11 }}
+                        onClick={async () => {
+                          try {
+                            const url = await copyDropLink(lot.id);
+                            setCopiedId(lot.id);
+                            onDropShared?.(lot, url);
+                            setTimeout(() => setCopiedId((prev) => (prev === lot.id ? null : prev)), 2400);
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                      >
+                        {copiedId === lot.id ? <Check size={12} /> : <Share2 size={12} />}
+                        <span>{copiedId === lot.id ? 'Copied!' : 'Copy Drop Link'}</span>
+                      </button>
+                      <a
+                        href={getWhatsAppShareUrl(lot)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn-secondary"
+                        style={{ padding: '6px 10px', fontSize: 11, textDecoration: 'none' }}
+                        title={buildDropUrl(lot.id)}
+                      >
+                        WhatsApp
+                      </a>
                     </div>
                     {matchingOrder && matchingOrder.status === 'paid' && (
                       <button

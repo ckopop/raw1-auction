@@ -2,14 +2,17 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Gavel,
   Heart,
   LogIn,
   MessageSquare,
   Send,
+  Share2,
   ShieldCheck,
   Sparkles,
   Truck,
@@ -23,6 +26,13 @@ import {
   formatCurrency,
   formatRelativeTime,
 } from '../utils/format';
+import {
+  buildDropUrl,
+  copyDropLink,
+  getWhatsAppShareUrl,
+  getXShareUrl,
+  triggerNativeOrCopyShare,
+} from '../utils/share';
 
 interface LotRoomModalProps {
   lot: Lot;
@@ -37,6 +47,7 @@ interface LotRoomModalProps {
   onSendReaction: (lotId: string, reaction: ReactionKey) => Promise<void>;
   onOpenCheckout: (lot: Lot) => void;
   onOpenCertificate: (lot: Lot) => void;
+  onDropShared?: (lot: Lot, url: string) => void;
 }
 
 const HYPE_BUTTONS: { key: ReactionKey; emoji: string; label: string }[] = [
@@ -59,6 +70,7 @@ export function LotRoomModal({
   onSendReaction,
   onOpenCheckout,
   onOpenCertificate,
+  onDropShared,
 }: LotRoomModalProps) {
   const [mode, setMode] = useState<'manual' | 'proxy'>('manual');
   const [bidAmount, setBidAmount] = useState<string>(String(lot.nextMinimumBid));
@@ -67,6 +79,7 @@ export function LotRoomModal({
   const [error, setError] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [feedTab, setFeedTab] = useState<'bids' | 'chat'>('bids');
 
   const photos = lot.images && lot.images.length > 0 ? lot.images : [lot.imageUrl];
@@ -167,6 +180,30 @@ export function LotRoomModal({
     }
   }
 
+  async function handleCopyShareLink() {
+    try {
+      const url = await copyDropLink(lot.id);
+      setCopiedLink(true);
+      onDropShared?.(lot, url);
+      setTimeout(() => setCopiedLink(false), 2400);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  async function handleQuickShare() {
+    try {
+      const result = await triggerNativeOrCopyShare(lot);
+      if (result === 'copied') {
+        setCopiedLink(true);
+        onDropShared?.(lot, buildDropUrl(lot.id));
+        setTimeout(() => setCopiedLink(false), 2400);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const orderedBids = [...lot.bids].reverse();
   const comments = lot.comments || [];
   const reactions = lot.reactions || { fire: 0, grail: 0, cop: 0, crown: 0 };
@@ -185,6 +222,16 @@ export function LotRoomModal({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleQuickShare}
+              style={{ padding: '7px 13px' }}
+              title="Share direct link to this drop"
+            >
+              {copiedLink ? <Check size={14} /> : <Share2 size={14} />}
+              <span>{copiedLink ? 'Link Copied!' : 'Share Drop'}</span>
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -462,10 +509,41 @@ export function LotRoomModal({
               )}
 
               {lot.status === 'live' && isSeller && (
-                <div className="banner-notice amber">
-                  <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-                  <div>
-                    <strong>THIS IS YOUR LISTING (SELLER VIEW).</strong> Sellers cannot bid on their own piece. Watch live bids roll in, answer buyer questions in Floor Chat, and track your 90% net payout ({formatCurrency(Math.round(lot.currentBid * 0.9))} at current bid).
+                <div className="banner-notice amber" style={{ flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
+                    <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div>
+                      <strong>THIS IS YOUR LISTING (SELLER VIEW).</strong> Sellers cannot bid on their own piece. Track live bids, answer questions in Floor Chat, and check your 90% net payout ({formatCurrency(Math.round(lot.currentBid * 0.9))} at current bid).
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, width: '100%' }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '7px 12px', fontSize: 11.5 }}
+                      onClick={handleCopyShareLink}
+                    >
+                      {copiedLink ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedLink ? 'Drop Link Copied!' : 'Copy Drop Link'}</span>
+                    </button>
+                    <a
+                      href={getWhatsAppShareUrl(lot)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-secondary"
+                      style={{ padding: '7px 12px', fontSize: 11.5, textDecoration: 'none' }}
+                    >
+                      <span>WhatsApp</span>
+                    </a>
+                    <a
+                      href={getXShareUrl(lot)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-secondary"
+                      style={{ padding: '7px 12px', fontSize: 11.5, textDecoration: 'none' }}
+                    >
+                      <span>Post on X</span>
+                    </a>
                   </div>
                 </div>
               )}
