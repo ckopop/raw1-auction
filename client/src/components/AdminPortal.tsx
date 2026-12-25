@@ -129,6 +129,50 @@ export function AdminPortal({
     load();
   }, [load]);
 
+  const filteredLots = useMemo(() => {
+    if (!data) return [];
+    let list = data.lots;
+    if (listingStatus !== 'all') list = list.filter((l) => l.status === listingStatus);
+    if (listingQuery.trim()) {
+      const q = listingQuery.toLowerCase();
+      list = list.filter(
+        (l) =>
+          l.title.toLowerCase().includes(q) ||
+          l.lotNumber.toLowerCase().includes(q) ||
+          l.creator.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [data, listingStatus, listingQuery]);
+
+  const filteredOrders = useMemo(() => {
+    if (!data) return [];
+    if (orderFilter === 'action_needed') {
+      return data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered');
+    }
+    if (orderFilter === 'delivered') {
+      return data.orders.filter((o) => o.deliveryStage === 'delivered');
+    }
+    return data.orders;
+  }, [data, orderFilter]);
+
+  const filteredUsers = useMemo(() => {
+    if (!data) return [];
+    if (!userQuery.trim()) return data.users;
+    const q = userQuery.toLowerCase();
+    return data.users.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.paddle.toLowerCase().includes(q) ||
+        u.city.toLowerCase().includes(q)
+    );
+  }, [data, userQuery]);
+
+  const actionQueueCount = data
+    ? data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered').length
+    : 0;
+
   function flashNotice(msg: string) {
     setNotice(msg);
     setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3500);
@@ -353,50 +397,6 @@ export function AdminPortal({
       setBusyId(null);
     }
   }
-
-  const filteredLots = useMemo(() => {
-    if (!data) return [];
-    let list = data.lots;
-    if (listingStatus !== 'all') list = list.filter((l) => l.status === listingStatus);
-    if (listingQuery.trim()) {
-      const q = listingQuery.toLowerCase();
-      list = list.filter(
-        (l) =>
-          l.title.toLowerCase().includes(q) ||
-          l.lotNumber.toLowerCase().includes(q) ||
-          l.creator.toLowerCase().includes(q)
-      );
-    }
-    return list;
-  }, [data, listingStatus, listingQuery]);
-
-  const filteredOrders = useMemo(() => {
-    if (!data) return [];
-    if (orderFilter === 'action_needed') {
-      return data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered');
-    }
-    if (orderFilter === 'delivered') {
-      return data.orders.filter((o) => o.deliveryStage === 'delivered');
-    }
-    return data.orders;
-  }, [data, orderFilter]);
-
-  const filteredUsers = useMemo(() => {
-    if (!data) return [];
-    if (!userQuery.trim()) return data.users;
-    const q = userQuery.toLowerCase();
-    return data.users.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.paddle.toLowerCase().includes(q) ||
-        u.city.toLowerCase().includes(q)
-    );
-  }, [data, userQuery]);
-
-  const actionQueueCount = data
-    ? data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered').length
-    : 0;
 
   return (
     <div className="admin-shell">
