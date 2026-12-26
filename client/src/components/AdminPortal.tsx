@@ -736,7 +736,7 @@ export function AdminPortal({
                                     <span>
                                       {(ord.paymentDeadlineAt || ord.createdAt + 86400000) - now <= 0
                                         ? 'PAYMENT OVERDUE'
-                                        : `DUE IN ${formatCountdown(ord.paymentDeadlineAt || ord.createdAt + 86400000, now)}`}
+                                        : `DUE IN ${formatCountdown(ord.paymentDeadlineAt || ord.createdAt + 86400000, now).text}`}
                                     </span>
                                   </span>
                                 )}

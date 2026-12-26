@@ -338,7 +338,7 @@ export function CollectorDashboard({
                             <span>
                               {(matchingOrder.paymentDeadlineAt || matchingOrder.createdAt + 86400000) - now <= 0
                                 ? 'PAYMENT WINDOW OVERDUE — PAY IMMEDIATELY'
-                                : `PAY WITHIN ${formatCountdown(matchingOrder.paymentDeadlineAt || matchingOrder.createdAt + 86400000, now)}`}
+                                : `PAY WITHIN ${formatCountdown(matchingOrder.paymentDeadlineAt || matchingOrder.createdAt + 86400000, now).text}`}
                             </span>
                           </div>
                         )}
