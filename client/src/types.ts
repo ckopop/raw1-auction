@@ -95,6 +95,14 @@ export interface ActivityItem {
   timestamp: number;
 }
 
+export interface SellerPayoutDetails {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  currency: 'NGN' | 'GBP' | 'USD';
+  instagramHandle?: string;
+}
+
 export interface UserAccount {
   id: string;
   email: string;
@@ -103,7 +111,10 @@ export interface UserAccount {
   city: string;
   role: 'collector' | 'creator' | 'admin';
   suspended?: boolean;
+  verifiedCreator?: boolean;
+  nonPaymentStrikes?: number;
   savedShippingAddress?: ShippingAddress | null;
+  payoutDetails?: SellerPayoutDetails | null;
   createdAt: number;
 }
 
@@ -123,7 +134,8 @@ export type DeliveryStage =
   | 'seller_shipped_to_hub'
   | 'hub_inspecting'
   | 'shipped_to_buyer'
-  | 'delivered';
+  | 'delivered'
+  | 'cancelled';
 
 export interface OrderMessage {
   id: string;
@@ -159,6 +171,7 @@ export interface OrderRecord {
   buyerPaddle: string;
   sellerId: string;
   sellerName: string;
+  sellerPayoutDetails?: SellerPayoutDetails | null;
   subtotalUsd: number;
   commissionUsd: number;
   sellerPayoutUsd: number;
@@ -169,7 +182,7 @@ export interface OrderRecord {
   totalUsd: number;
   totalNgn: number;
   ngnRate: number;
-  status: 'pending_payment' | 'paid';
+  status: 'pending_payment' | 'paid' | 'cancelled';
   deliveryStage: DeliveryStage;
   hubAddress: string;
   sellerInboundTracking: string | null;
@@ -185,6 +198,9 @@ export interface OrderRecord {
   shippingAddress: ShippingAddress | null;
   messages: OrderMessage[];
   createdAt: number;
+  paymentDeadlineAt?: number | null;
+  cancelledAt?: number | null;
+  cancelReason?: string | null;
   paidAt: number | null;
 }
 
@@ -192,6 +208,7 @@ export interface AdminSettings {
   commissionPercent: number;
   hubAddress: string;
   ngnRate: number;
+  paymentWindowHours?: number;
 }
 
 export interface AdminOverview {

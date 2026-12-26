@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BadgeCheck,
   Ban,
+  Building2,
   CheckCircle2,
   Clock,
   Copy,
@@ -22,11 +24,14 @@ import {
   Star,
   Trash2,
   Truck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import {
   adminAdvanceOrderStage,
   adminDeleteLot,
+  adminOfferRunnerUp,
+  adminRelistUnpaidOrder,
   adminSettleLot,
   adminUpdateLot,
   adminUpdateSettings,
@@ -42,7 +47,7 @@ import type {
   PaymentConfig,
   UserAccount,
 } from '../types';
-import { formatCurrency, formatRelativeTime } from '../utils/format';
+import { formatCountdown, formatCurrency, formatRelativeTime } from '../utils/format';
 
 interface AdminPortalProps {
   user: UserAccount | null;
@@ -102,6 +107,7 @@ export function AdminPortal({
   const [commissionPct, setCommissionPct] = useState('10');
   const [hubAddress, setHubAddress] = useState(paymentConfig.hubAddress);
   const [ngnRate, setNgnRate] = useState(String(paymentConfig.ngnRate));
+  const [paymentWindowHours, setPaymentWindowHours] = useState('24');
 
   const isAdmin = user?.role === 'admin';
 
@@ -118,6 +124,9 @@ export function AdminPortal({
         setCommissionPct(String(res.settings.commissionPercent));
         setHubAddress(res.settings.hubAddress);
         setNgnRate(String(res.settings.ngnRate));
+        if (res.settings.paymentWindowHours) {
+          setPaymentWindowHours(String(res.settings.paymentWindowHours));
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin overview.');
@@ -380,6 +389,54 @@ export function AdminPortal({
     }
   }
 
+  async function handleToggleVerified(target: UserAccount) {
+    setBusyId(target.id);
+    setError(null);
+    try {
+      await adminUpdateUser(target.id, { verifiedCreator: !target.verifiedCreator });
+      await load();
+      flashNotice(
+        target.verifiedCreator
+          ? `Removed Verified Creator badge from ${target.name}.`
+          : `Verified ${target.name} as an Oction Creator.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update verification.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRelistUnpaid(order: OrderRecord) {
+    setBusyId(order.id);
+    setError(null);
+    try {
+      await adminRelistUnpaidOrder(order.id);
+      await load();
+      await onCatalogueMutated();
+      flashNotice(`Cancelled unpaid order & relisted ${order.lotNumber} for +24h.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to relist unpaid drop.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleOfferRunnerUp(order: OrderRecord) {
+    setBusyId(order.id);
+    setError(null);
+    try {
+      const res = await adminOfferRunnerUp(order.id);
+      await load();
+      await onCatalogueMutated();
+      flashNotice(`Reassigned ${order.lotNumber} to runner-up ${res.newOrder.buyerName}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to offer drop to runner-up.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     setBusyId('settings');
@@ -389,6 +446,7 @@ export function AdminPortal({
         commissionPercent: Number(commissionPct),
         hubAddress,
         ngnRate: Number(ngnRate),
+        paymentWindowHours: Number(paymentWindowHours),
       });
       await load();
       flashNotice('Platform settings saved.');
@@ -664,10 +722,24 @@ export function AdminPortal({
                             <div>
                               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
                                 <span className="lot-number-tag">{ord.lotNumber}</span>
-                                <span className={`status-pill ${ord.status === 'paid' ? 'emerald' : 'amber'}`}>
+                                <span className={`status-pill ${ord.status === 'paid' ? 'emerald' : ord.status === 'cancelled' ? 'live' : 'amber'}`}>
                                   {ord.deliveryStage.replace(/_/g, ' ')}
                                 </span>
                                 <span className="status-pill neutral">PAYOUT: {ord.payoutStatus}</span>
+                                {ord.status === 'pending_payment' && (
+                                  <span
+                                    className={`status-pill ${
+                                      (ord.paymentDeadlineAt || ord.createdAt + 86400000) - now <= 0 ? 'live' : 'neutral'
+                                    }`}
+                                  >
+                                    <Clock size={11} />
+                                    <span>
+                                      {(ord.paymentDeadlineAt || ord.createdAt + 86400000) - now <= 0
+                                        ? 'PAYMENT OVERDUE'
+                                        : `DUE IN ${formatCountdown(ord.paymentDeadlineAt || ord.createdAt + 86400000, now)}`}
+                                    </span>
+                                  </span>
+                                )}
                               </div>
                               <div style={{ fontFamily: 'var(--font-display)', fontSize: 17, fontWeight: 700, textTransform: 'uppercase' }}>
                                 {ord.lotTitle}
@@ -685,37 +757,74 @@ export function AdminPortal({
                             </div>
                           </div>
 
-                          {/* Buyer Shipping Destination for Hub Label Printing */}
-                          {ord.shippingAddress ? (
+                          {/* Buyer Shipping + Seller Payout Details Grid */}
+                          <div className="form-grid-2">
+                            {ord.shippingAddress ? (
+                              <div style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', fontSize: 12.5 }}>
+                                <div className="metric-label" style={{ marginBottom: 3 }}>SHIP-TO BUYER ADDRESS</div>
+                                <div>
+                                  <strong>{ord.shippingAddress.fullName}</strong>
+                                  {ord.shippingAddress.phone ? ` · ${ord.shippingAddress.phone}` : ''}
+                                </div>
+                                <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>
+                                  {[
+                                    ord.shippingAddress.line1,
+                                    ord.shippingAddress.line2,
+                                    ord.shippingAddress.city,
+                                    ord.shippingAddress.state,
+                                    ord.shippingAddress.postalCode,
+                                    ord.shippingAddress.country,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(', ')}
+                                </div>
+                                {ord.shippingAddress.deliveryNotes && (
+                                  <div style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginTop: 3 }}>
+                                    Courier note: {ord.shippingAddress.deliveryNotes}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', fontSize: 12, color: 'var(--ink-subtle)', fontFamily: 'var(--font-mono)' }}>
+                                Shipping address will be saved once buyer completes Paystack checkout.
+                              </div>
+                            )}
+
                             <div style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', fontSize: 12.5 }}>
-                              <div className="metric-label" style={{ marginBottom: 3 }}>SHIP-TO BUYER ADDRESS</div>
-                              <div>
-                                <strong>{ord.shippingAddress.fullName}</strong>
-                                {ord.shippingAddress.phone ? ` · ${ord.shippingAddress.phone}` : ''}
+                              <div className="metric-label" style={{ marginBottom: 3, display: 'flex', alignItems: 'center', gap: 5 }}>
+                                <Building2 size={11} />
+                                <span>SELLER PAYOUT BANK (90% NET)</span>
                               </div>
-                              <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>
-                                {[
-                                  ord.shippingAddress.line1,
-                                  ord.shippingAddress.line2,
-                                  ord.shippingAddress.city,
-                                  ord.shippingAddress.state,
-                                  ord.shippingAddress.postalCode,
-                                  ord.shippingAddress.country,
-                                ]
-                                  .filter(Boolean)
-                                  .join(', ')}
-                              </div>
-                              {ord.shippingAddress.deliveryNotes && (
-                                <div style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginTop: 3 }}>
-                                  Courier note: {ord.shippingAddress.deliveryNotes}
+                              {ord.sellerPayoutDetails?.accountNumber ? (
+                                <>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                    <strong>
+                                      {ord.sellerPayoutDetails.bankName} ({ord.sellerPayoutDetails.currency})
+                                    </strong>
+                                    <button
+                                      type="button"
+                                      className="btn-secondary"
+                                      style={{ padding: '2px 8px', fontSize: 10.5 }}
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(ord.sellerPayoutDetails!.accountNumber);
+                                        flashNotice('Copied seller account number.');
+                                      }}
+                                    >
+                                      <Copy size={11} />
+                                      <span>Copy Acct</span>
+                                    </button>
+                                  </div>
+                                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink)', marginTop: 2 }}>
+                                    {ord.sellerPayoutDetails.accountNumber} · {ord.sellerPayoutDetails.accountName}
+                                  </div>
+                                </>
+                              ) : (
+                                <div style={{ fontSize: 12, color: 'var(--ink-subtle)', fontFamily: 'var(--font-mono)' }}>
+                                  Seller has not saved bank payout details yet.
                                 </div>
                               )}
                             </div>
-                          ) : (
-                            <div style={{ fontSize: 12, color: 'var(--ink-subtle)', fontFamily: 'var(--font-mono)' }}>
-                              Shipping address will be saved once buyer completes Paystack checkout.
-                            </div>
-                          )}
+                          </div>
 
                           {/* Custom carrier/tracking input when inspecting at Hub */}
                           {ord.deliveryStage === 'hub_inspecting' && (
@@ -752,6 +861,30 @@ export function AdminPortal({
                             <button type="button" className="btn-secondary" onClick={() => onOpenOrderTracking(ord)}>
                               Tracking & Delivery Chat ({(ord.messages || []).length})
                             </button>
+
+                            {ord.status === 'pending_payment' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  disabled={busyId === ord.id}
+                                  onClick={() => handleOfferRunnerUp(ord)}
+                                >
+                                  <UserPlus size={14} />
+                                  <span>Offer to Runner-Up</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ color: 'var(--live)' }}
+                                  disabled={busyId === ord.id}
+                                  onClick={() => handleRelistUnpaid(ord)}
+                                >
+                                  <RotateCcw size={14} />
+                                  <span>Cancel & Relist (+24h)</span>
+                                </button>
+                              </>
+                            )}
 
                             {ord.status === 'paid' && (ord.deliveryStage === 'paid' || ord.deliveryStage === 'seller_shipped_to_hub') && (
                               <button
@@ -958,8 +1091,22 @@ export function AdminPortal({
                           return (
                             <tr key={u.id}>
                               <td>
-                                <span className="ledger-paddle">{u.paddle}</span>
-                                <strong>{u.name}</strong> {isSelf && <span style={{ fontSize: 11, color: 'var(--ink-subtle)' }}>(You)</span>}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <span className="ledger-paddle">{u.paddle}</span>
+                                  <strong>{u.name}</strong>
+                                  {u.verifiedCreator && (
+                                    <span className="status-pill emerald" style={{ fontSize: 10 }}>
+                                      <BadgeCheck size={11} />
+                                      <span>Verified</span>
+                                    </span>
+                                  )}
+                                  {Boolean(u.nonPaymentStrikes) && (
+                                    <span className="status-pill live" style={{ fontSize: 10 }}>
+                                      {u.nonPaymentStrikes} strike{u.nonPaymentStrikes === 1 ? '' : 's'}
+                                    </span>
+                                  )}
+                                  {isSelf && <span style={{ fontSize: 11, color: 'var(--ink-subtle)' }}>(You)</span>}
+                                </div>
                               </td>
                               <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-muted)' }}>{u.email}</td>
                               <td>{u.city}</td>
@@ -977,20 +1124,36 @@ export function AdminPortal({
                                 </select>
                               </td>
                               <td>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  disabled={isSelf || busyId === u.id}
-                                  style={{
-                                    padding: '5px 10px',
-                                    fontSize: 11,
-                                    color: u.suspended ? 'var(--emerald)' : 'var(--live)',
-                                  }}
-                                  onClick={() => handleToggleSuspend(u)}
-                                >
-                                  <Ban size={12} />
-                                  <span>{u.suspended ? 'Restore' : 'Suspend'}</span>
-                                </button>
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    disabled={busyId === u.id}
+                                    style={{
+                                      padding: '5px 9px',
+                                      fontSize: 11,
+                                      color: u.verifiedCreator ? 'var(--emerald)' : 'var(--ink-muted)',
+                                    }}
+                                    onClick={() => handleToggleVerified(u)}
+                                  >
+                                    <BadgeCheck size={12} />
+                                    <span>{u.verifiedCreator ? 'Verified' : 'Verify'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    disabled={isSelf || busyId === u.id}
+                                    style={{
+                                      padding: '5px 10px',
+                                      fontSize: 11,
+                                      color: u.suspended ? 'var(--emerald)' : 'var(--live)',
+                                    }}
+                                    onClick={() => handleToggleSuspend(u)}
+                                  >
+                                    <Ban size={12} />
+                                    <span>{u.suspended ? 'Restore' : 'Suspend'}</span>
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1033,13 +1196,26 @@ export function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="field">
-                    <label htmlFor="set-hub">Designated Oction Verification Hub Address</label>
-                    <input
-                      id="set-hub"
-                      value={hubAddress}
-                      onChange={(e) => setHubAddress(e.target.value)}
-                    />
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="set-hub">Designated Oction Verification Hub Address</label>
+                      <input
+                        id="set-hub"
+                        value={hubAddress}
+                        onChange={(e) => setHubAddress(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="set-deadline">Winner Payment Window (Hours)</label>
+                      <input
+                        id="set-deadline"
+                        type="number"
+                        min={1}
+                        max={168}
+                        value={paymentWindowHours}
+                        onChange={(e) => setPaymentWindowHours(e.target.value)}
+                      />
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6 }}>
@@ -1073,7 +1249,7 @@ export function AdminPortal({
                       <input
                         readOnly
                         value={`${window.location.origin}/api/webhooks/paystack`}
-                        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 12, flex: 1, minWidth: 0 }}
                       />
                       <button
                         type="button"
@@ -1095,7 +1271,7 @@ export function AdminPortal({
                       <input
                         readOnly
                         value={`${window.location.origin}/`}
-                        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 12, flex: 1, minWidth: 0 }}
                       />
                       <button
                         type="button"

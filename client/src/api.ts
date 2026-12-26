@@ -10,6 +10,7 @@ import type {
   OrderRecord,
   PaymentConfig,
   ReactionKey,
+  SellerPayoutDetails,
   ShippingAddress,
   SortOption,
   StatusFilter,
@@ -70,6 +71,7 @@ export async function updateAccountProfile(payload: {
   name?: string;
   city?: string;
   role?: 'collector' | 'creator';
+  payoutDetails?: SellerPayoutDetails;
 }) {
   const res = await apiFetch('/api/auth/me', {
     method: 'PATCH',
@@ -171,7 +173,7 @@ export async function adminUpdateLot(
 
 export async function adminUpdateUser(
   userId: string,
-  payload: { role?: 'collector' | 'creator' | 'admin'; suspended?: boolean }
+  payload: { role?: 'collector' | 'creator' | 'admin'; suspended?: boolean; verifiedCreator?: boolean }
 ) {
   const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
@@ -179,6 +181,20 @@ export async function adminUpdateUser(
     body: JSON.stringify(payload),
   });
   return handleJson<{ user: UserAccount }>(res);
+}
+
+export async function adminRelistUnpaidOrder(orderId: string) {
+  const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/relist`, {
+    method: 'POST',
+  });
+  return handleJson<{ order: OrderRecord; lot: Lot }>(res);
+}
+
+export async function adminOfferRunnerUp(orderId: string) {
+  const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/offer-runner-up`, {
+    method: 'POST',
+  });
+  return handleJson<{ cancelledOrder: OrderRecord; newOrder: OrderRecord; lot: Lot }>(res);
 }
 
 export async function adminUpdateSettings(payload: Partial<AdminSettings>) {

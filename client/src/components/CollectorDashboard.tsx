@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import {
   Award,
+  BadgeCheck,
+  Building2,
   Check,
   CheckCircle2,
+  Clock,
   CreditCard,
   DollarSign,
   Flame,
@@ -14,7 +17,7 @@ import {
   Truck,
 } from 'lucide-react';
 import type { Lot, OrderRecord, UserAccount } from '../types';
-import { formatCurrency } from '../utils/format';
+import { formatCountdown, formatCurrency } from '../utils/format';
 import { buildDropUrl, copyDropLink, getWhatsAppShareUrl } from '../utils/share';
 import { LotCard } from './LotCard';
 
@@ -31,6 +34,7 @@ interface CollectorDashboardProps {
   onOpenOrderTracking: (order: OrderRecord) => void;
   onOpenCertificate: (lot: Lot) => void;
   onOpenAuth: (tab?: 'login' | 'register', reason?: string) => void;
+  onOpenProfile?: () => void;
   onBrowseCatalogue: () => void;
   onDropShared?: (lot: Lot, url: string) => void;
 }
@@ -48,6 +52,7 @@ export function CollectorDashboard({
   onOpenOrderTracking,
   onOpenCertificate,
   onOpenAuth,
+  onOpenProfile,
   onBrowseCatalogue,
   onDropShared,
 }: CollectorDashboardProps) {
@@ -158,8 +163,14 @@ export function CollectorDashboard({
           <span className="eyebrow">
             TAG {user.paddle} // {user.city} // {user.email}
           </span>
-          <h2 className="section-heading" style={{ marginTop: 8 }}>
-            {user.name}
+          <h2 className="section-heading" style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span>{user.name}</span>
+            {user.verifiedCreator && (
+              <span className="status-pill emerald" style={{ fontSize: 11 }}>
+                <BadgeCheck size={13} />
+                <span>Verified Creator</span>
+              </span>
+            )}
           </h2>
           <p className="section-sub">
             {activeBidding.length} ACTIVE BIDS // {wonLots.length} COPPED // {allConsignedLots.length} SELLER LISTINGS
@@ -222,6 +233,39 @@ export function CollectorDashboard({
             </div>
           </div>
 
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              padding: '12px 16px',
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+              <Building2 size={16} color="var(--ink-muted)" />
+              {user.payoutDetails?.accountNumber ? (
+                <span>
+                  <strong>Payout Bank Active:</strong> {user.payoutDetails.bankName} · ••••
+                  {user.payoutDetails.accountNumber.slice(-4)} ({user.payoutDetails.currency})
+                </span>
+              ) : (
+                <span style={{ color: 'var(--ink-muted)' }}>
+                  Add your bank payout details so Oction can settle your 90% earnings as soon as Hub delivers.
+                </span>
+              )}
+            </div>
+            {onOpenProfile && (
+              <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 11.5 }} onClick={onOpenProfile}>
+                {user.payoutDetails?.accountNumber ? 'Edit Payout Bank' : 'Add Payout Details'}
+              </button>
+            )}
+          </div>
+
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {(['all', 'live', 'sold', 'unsold'] as const).map((st) => (
               <button
@@ -280,15 +324,34 @@ export function CollectorDashboard({
                 {subTab === 'won' && (
                   <>
                     {!isPaid ? (
-                      <button
-                        type="button"
-                        className="btn-bronze"
-                        style={{ width: '100%' }}
-                        onClick={() => onOpenCheckout(lot)}
-                      >
-                        <CreditCard size={15} />
-                        <span>Pay Now · Paystack</span>
-                      </button>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {matchingOrder && (
+                          <div
+                            className={`status-pill ${
+                              (matchingOrder.paymentDeadlineAt || matchingOrder.createdAt + 86400000) - now <= 0
+                                ? 'live'
+                                : 'amber'
+                            }`}
+                            style={{ justifyContent: 'center', padding: '5px 10px' }}
+                          >
+                            <Clock size={12} />
+                            <span>
+                              {(matchingOrder.paymentDeadlineAt || matchingOrder.createdAt + 86400000) - now <= 0
+                                ? 'PAYMENT WINDOW OVERDUE — PAY IMMEDIATELY'
+                                : `PAY WITHIN ${formatCountdown(matchingOrder.paymentDeadlineAt || matchingOrder.createdAt + 86400000, now)}`}
+                            </span>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-bronze"
+                          style={{ width: '100%' }}
+                          onClick={() => onOpenCheckout(lot)}
+                        >
+                          <CreditCard size={15} />
+                          <span>Pay Now · Paystack</span>
+                        </button>
+                      </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div

@@ -172,11 +172,18 @@ app.get('/api/stream', (req, res) => {
 
 // ---- Order Helper (Oction 10% commission + Platform-Controlled Delivery) ----
 function ensurePendingOrderForWonLot(db, lot, buyerId) {
-  const existing = db.orders.find((o) => o.lotId === lot.id && o.buyerId === buyerId);
+  const existing = db.orders.find(
+    (o) => o.lotId === lot.id && o.buyerId === buyerId && o.status !== 'cancelled'
+  );
   if (existing) return existing;
 
   const buyer = db.users.find((u) => u.id === buyerId);
-  const totals = calculateOrderTotals(lot.currentBid);
+  const seller = db.users.find((u) => u.id === lot.consignorId);
+  const winHours = Number(db.settings?.paymentWindowHours || 24);
+  const commRate = db.settings?.commissionPercent ? db.settings.commissionPercent / 100 : undefined;
+  const ngnRate = db.settings?.ngnRate;
+  const totals = calculateOrderTotals(lot.currentBid, { commissionRate: commRate, ngnRate });
+  const now = Date.now();
   const order = {
     id: `ord-${crypto.randomUUID().slice(0, 8)}`,
     lotId: lot.id,
@@ -190,10 +197,11 @@ function ensurePendingOrderForWonLot(db, lot, buyerId) {
     buyerPaddle: buyer?.paddle || lot.bids[lot.bids.length - 1]?.paddle || '#000',
     sellerId: lot.consignorId || 'studio-raw',
     sellerName: lot.consignorName || lot.creator,
+    sellerPayoutDetails: seller?.payoutDetails || null,
     ...totals,
     status: 'pending_payment',
     deliveryStage: 'pending_payment',
-    hubAddress: PLATFORM_HUB_ADDRESS,
+    hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
     sellerInboundTracking: null,
     buyerOutboundTracking: null,
     carrier: 'Oction Verified Express',
@@ -204,7 +212,8 @@ function ensurePendingOrderForWonLot(db, lot, buyerId) {
     reference: null,
     shippingAddress: null,
     messages: [],
-    createdAt: Date.now(),
+    createdAt: now,
+    paymentDeadlineAt: now + winHours * 60 * 60 * 1000,
     paidAt: null,
   };
   db.orders.unshift(order);
@@ -427,7 +436,7 @@ app.patch('/api/auth/me', requireAuth, (req, res) => {
   const user = db.users.find((u) => u.id === req.user.id);
   if (!user) return res.status(404).json({ error: 'Account not found.' });
 
-  const { name, city, role } = req.body || {};
+  const { name, city, role, payoutDetails } = req.body || {};
   if (name && String(name).trim().length >= 2) {
     user.name = String(name).trim().slice(0, 32);
   }
@@ -435,7 +444,19 @@ app.patch('/api/auth/me', requireAuth, (req, res) => {
     user.city = String(city).trim().slice(0, 40);
   }
   if (role === 'creator' || role === 'collector') {
-    user.role = role;
+    if (user.role !== 'admin') user.role = role;
+  }
+  if (payoutDetails && typeof payoutDetails === 'object') {
+    const bankName = String(payoutDetails.bankName || '').trim().slice(0, 80);
+    const accountNumber = String(payoutDetails.accountNumber || '').trim().slice(0, 40);
+    const accountName = String(payoutDetails.accountName || '').trim().slice(0, 80);
+    const currency = ['NGN', 'GBP', 'USD'].includes(String(payoutDetails.currency || '').toUpperCase())
+      ? String(payoutDetails.currency).toUpperCase()
+      : 'NGN';
+    const instagramHandle = String(payoutDetails.instagramHandle || '').trim().slice(0, 60);
+    if (bankName || accountNumber || accountName || instagramHandle) {
+      user.payoutDetails = { bankName, accountNumber, accountName, currency, instagramHandle };
+    }
   }
 
   saveDb();
@@ -793,13 +814,21 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, (req, res) => {
       soldLots: db.lots.filter((l) => l.status === 'sold').length,
       unsoldLots: db.lots.filter((l) => l.status === 'unsold').length,
     },
-    settings: db.settings || {
-      commissionPercent: 10,
-      hubAddress: PLATFORM_HUB_ADDRESS,
-      ngnRate: Number(process.env.NGN_EXCHANGE_RATE || 1600),
+    settings: {
+      commissionPercent: db.settings?.commissionPercent ?? 10,
+      hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
+      ngnRate: db.settings?.ngnRate ?? Number(process.env.NGN_EXCHANGE_RATE || 1600),
+      paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
     },
     users: db.users.map(sanitizeUser),
-    orders: db.orders,
+    orders: db.orders.map((o) => {
+      const seller = db.users.find((u) => u.id === o.sellerId);
+      return {
+        ...o,
+        paymentDeadlineAt: o.paymentDeadlineAt || o.createdAt + 24 * 60 * 60 * 1000,
+        sellerPayoutDetails: seller?.payoutDetails || o.sellerPayoutDetails || null,
+      };
+    }),
     lots: db.lots.map((l) => sanitizeLotForClient(l, req.user.id)),
   });
 });
@@ -809,8 +838,8 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   const target = db.users.find((u) => u.id === req.params.id);
   if (!target) return res.status(404).json({ error: 'User not found.' });
 
-  const { role, suspended } = req.body || {};
-  if (target.id === req.user.id && (role && role !== 'admin' || suspended === true)) {
+  const { role, suspended, verifiedCreator } = req.body || {};
+  if (target.id === req.user.id && ((role && role !== 'admin') || suspended === true)) {
     return res.status(400).json({ error: 'You cannot demote or suspend your own admin account.' });
   }
   if (role === 'collector' || role === 'creator' || role === 'admin') {
@@ -819,6 +848,9 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   if (typeof suspended === 'boolean') {
     target.suspended = suspended;
   }
+  if (typeof verifiedCreator === 'boolean') {
+    target.verifiedCreator = verifiedCreator;
+  }
   saveDb();
   res.json({ user: sanitizeUser(target) });
 });
@@ -826,20 +858,114 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
 app.patch('/api/admin/settings', requireAuth, requireAdmin, (req, res) => {
   const db = getDb();
   const body = req.body || {};
-  const current = db.settings || {
-    commissionPercent: 10,
-    hubAddress: PLATFORM_HUB_ADDRESS,
-    ngnRate: Number(process.env.NGN_EXCHANGE_RATE || 1600),
+  const current = {
+    commissionPercent: db.settings?.commissionPercent ?? 10,
+    hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
+    ngnRate: db.settings?.ngnRate ?? Number(process.env.NGN_EXCHANGE_RATE || 1600),
+    paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
   };
   const comm = Number(body.commissionPercent);
   const ngn = Number(body.ngnRate);
+  const winH = Number(body.paymentWindowHours);
   db.settings = {
     commissionPercent: Number.isFinite(comm) && comm >= 1 && comm <= 30 ? Math.round(comm) : current.commissionPercent,
     hubAddress: body.hubAddress && String(body.hubAddress).trim() ? String(body.hubAddress).trim() : current.hubAddress,
     ngnRate: Number.isFinite(ngn) && ngn >= 100 && ngn <= 10000 ? Math.round(ngn) : current.ngnRate,
+    paymentWindowHours: Number.isFinite(winH) && winH >= 1 && winH <= 168 ? Math.round(winH) : current.paymentWindowHours,
   };
   saveDb();
   res.json({ settings: db.settings });
+});
+
+// Admin Unpaid-Winner Enforcement: Relist Drop (+24h)
+app.post('/api/admin/orders/:id/relist', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  if (order.status === 'paid') return res.status(400).json({ error: 'Cannot relist a paid order.' });
+
+  const lot = db.lots.find((l) => l.id === order.lotId);
+  if (!lot) return res.status(404).json({ error: 'Associated drop not found.' });
+
+  const buyer = db.users.find((u) => u.id === order.buyerId);
+  if (buyer) buyer.nonPaymentStrikes = (buyer.nonPaymentStrikes || 0) + 1;
+
+  order.status = 'cancelled';
+  order.deliveryStage = 'cancelled';
+  order.cancelledAt = Date.now();
+  order.cancelReason = 'Unpaid winner — relisted by Oction Admin';
+
+  // Remove defaulting winner's bids and reopen for +24h
+  lot.bids = (lot.bids || []).filter((b) => b.bidderId !== order.buyerId);
+  if (lot.proxyBids) delete lot.proxyBids[order.buyerId];
+  lot.currentBid = lot.bids.length > 0 ? lot.bids[lot.bids.length - 1].amount : lot.startingPrice;
+  lot.status = 'live';
+  lot.paymentStatus = 'unpaid';
+  lot.endTime = Date.now() + 24 * 60 * 60 * 1000;
+
+  pushActivity({
+    id: `act-${crypto.randomUUID().slice(0, 8)}`,
+    type: 'listed',
+    lotId: lot.id,
+    lotNumber: lot.lotNumber,
+    lotTitle: lot.title,
+    paddle: 'HUB',
+    bidderName: 'Oction Admin',
+    amount: lot.currentBid,
+    message: `RELISTED · ${lot.lotNumber} reopened for 24h after unpaid winner (${order.buyerName})`,
+    timestamp: Date.now(),
+  });
+  saveDb();
+  broadcast('reset', { time: Date.now() });
+  res.json({ order, lot: sanitizeLotForClient(lot, req.user.id) });
+});
+
+// Admin Unpaid-Winner Enforcement: Offer to Runner-Up Bidder
+app.post('/api/admin/orders/:id/offer-runner-up', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  if (order.status === 'paid') return res.status(400).json({ error: 'Cannot reassign a paid order.' });
+
+  const lot = db.lots.find((l) => l.id === order.lotId);
+  if (!lot) return res.status(404).json({ error: 'Associated drop not found.' });
+
+  const remainingBids = (lot.bids || []).filter((b) => b.bidderId !== order.buyerId);
+  if (remainingBids.length === 0) {
+    return res.status(400).json({ error: 'No runner-up bidder exists on this drop. Use Relist instead.' });
+  }
+
+  const buyer = db.users.find((u) => u.id === order.buyerId);
+  if (buyer) buyer.nonPaymentStrikes = (buyer.nonPaymentStrikes || 0) + 1;
+
+  order.status = 'cancelled';
+  order.deliveryStage = 'cancelled';
+  order.cancelledAt = Date.now();
+  order.cancelReason = 'Unpaid winner — reassigned to runner-up';
+
+  lot.bids = remainingBids;
+  if (lot.proxyBids) delete lot.proxyBids[order.buyerId];
+  const runnerUp = remainingBids[remainingBids.length - 1];
+  lot.currentBid = runnerUp.amount;
+  lot.status = 'sold';
+  lot.paymentStatus = 'pending_payment';
+
+  const newOrder = ensurePendingOrderForWonLot(db, lot, runnerUp.bidderId);
+  pushActivity({
+    id: `act-${crypto.randomUUID().slice(0, 8)}`,
+    type: 'settled',
+    lotId: lot.id,
+    lotNumber: lot.lotNumber,
+    lotTitle: lot.title,
+    paddle: runnerUp.paddle,
+    bidderName: runnerUp.bidderName,
+    amount: runnerUp.amount,
+    message: `RUNNER-UP OFFER · ${lot.lotNumber} awarded to ${runnerUp.bidderName} at $${runnerUp.amount.toLocaleString()}`,
+    timestamp: Date.now(),
+  });
+  saveDb();
+  broadcast('reset', { time: Date.now() });
+  res.json({ cancelledOrder: order, newOrder, lot: sanitizeLotForClient(lot, req.user.id) });
 });
 
 app.post('/api/admin/orders/:id/stage', requireAuth, requireAdmin, (req, res) => {
@@ -1352,12 +1478,48 @@ app.post('/api/reset-demo', (_req, res) => {
   res.json({ ok: true, count: fresh.lots.length });
 });
 
-// Serve built frontend in production mode
+// Serve built frontend in production mode (with dynamic Open Graph cards on /drop/:id)
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
-    res.sendFile(path.join(DIST_DIR, 'index.html'));
+    const indexPath = path.join(DIST_DIR, 'index.html');
+    const dropMatch = req.path.match(/^\/drop\/([^/]+)$/);
+    if (dropMatch) {
+      const lot = getDb().lots.find((l) => l.id === decodeURIComponent(dropMatch[1]));
+      if (lot && fs.existsSync(indexPath)) {
+        const origin = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+        const ogTitle = `${lot.lotNumber}: ${lot.title} — $${Number(lot.currentBid).toLocaleString()} | OCTION™`;
+        const ogDesc = `1-of-1 by ${lot.creator} · ${lot.status === 'live' ? 'Live Auction' : lot.status.toUpperCase()} · Verified via Oction Hub`;
+        const ogImage = lot.imageUrl.startsWith('http') ? lot.imageUrl : `${origin}${lot.imageUrl}`;
+        const ogUrl = `${origin}/drop/${encodeURIComponent(lot.id)}`;
+        const metaTags = `
+    <meta name="description" content="${escapeHtmlAttr(ogDesc)}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="OCTION™" />
+    <meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />
+    <meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />
+    <meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />
+    <meta property="og:url" content="${escapeHtmlAttr(ogUrl)}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />
+    <meta name="twitter:description" content="${escapeHtmlAttr(ogDesc)}" />
+    <meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />`;
+        const html = fs
+          .readFileSync(indexPath, 'utf8')
+          .replace(/<title>.*?<\/title>/, `<title>${escapeHtmlAttr(ogTitle)}</title>${metaTags}`);
+        return res.type('html').send(html);
+      }
+    }
+    res.sendFile(indexPath);
   });
 }
 

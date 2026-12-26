@@ -26,6 +26,7 @@ import type {
   OrderRecord,
   PaymentConfig,
   ReactionKey,
+  SellerPayoutDetails,
   SortOption,
   StatusFilter,
   ThemeMode,
@@ -537,12 +538,13 @@ export function App() {
     name: string;
     city: string;
     role: 'collector' | 'creator';
+    payoutDetails?: SellerPayoutDetails;
   }) {
     const res = await updateAccountProfile(payload);
     setUser(res.user);
     pushToast({
       tone: 'info',
-      title: 'Account Updated',
+      title: 'Account & Payout Profile Saved',
       detail: `Handle: ${res.user.name} · City: ${res.user.city}`,
     });
   }
@@ -822,6 +824,7 @@ export function App() {
             onOpenOrderTracking={(ord) => setTrackingOrderId(ord.id)}
             onOpenCertificate={(l) => setCertificateLot(l)}
             onOpenAuth={openAuthModal}
+            onOpenProfile={() => setShowProfile(true)}
             onBrowseCatalogue={() => setActiveView('catalogue')}
             onDropShared={(lot, url) =>
               pushToast({

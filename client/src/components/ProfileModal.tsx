@@ -1,10 +1,15 @@
 import { useState } from 'react';
-import { LogOut, RotateCcw, UserCheck, X } from 'lucide-react';
-import type { UserAccount } from '../types';
+import { BadgeCheck, Building2, LogOut, RotateCcw, UserCheck, X } from 'lucide-react';
+import type { SellerPayoutDetails, UserAccount } from '../types';
 
 interface ProfileModalProps {
   user: UserAccount;
-  onUpdateProfile: (payload: { name: string; city: string; role: 'collector' | 'creator' }) => Promise<void>;
+  onUpdateProfile: (payload: {
+    name: string;
+    city: string;
+    role: 'collector' | 'creator';
+    payoutDetails?: SellerPayoutDetails;
+  }) => Promise<void>;
   onLogout: () => Promise<void>;
   onResetDemo: () => Promise<void>;
   onClose: () => void;
@@ -22,6 +27,13 @@ export function ProfileModal({
   const [role, setRole] = useState<'collector' | 'creator'>(
     user.role === 'creator' ? 'creator' : 'collector'
   );
+  const [bankName, setBankName] = useState(user.payoutDetails?.bankName || '');
+  const [accountNumber, setAccountNumber] = useState(user.payoutDetails?.accountNumber || '');
+  const [accountName, setAccountName] = useState(user.payoutDetails?.accountName || '');
+  const [payoutCurrency, setPayoutCurrency] = useState<'NGN' | 'GBP' | 'USD'>(
+    user.payoutDetails?.currency || 'NGN'
+  );
+  const [instagramHandle, setInstagramHandle] = useState(user.payoutDetails?.instagramHandle || '');
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,10 +43,24 @@ export function ProfileModal({
     setError(null);
     setSaving(true);
     try {
+      const hasPayout = Boolean(
+        bankName.trim() || accountNumber.trim() || accountName.trim() || instagramHandle.trim()
+      );
       await onUpdateProfile({
         name: name.trim() || user.name,
         city: city.trim() || user.city,
         role,
+        ...(hasPayout
+          ? {
+              payoutDetails: {
+                bankName: bankName.trim(),
+                accountNumber: accountNumber.trim(),
+                accountName: accountName.trim(),
+                currency: payoutCurrency,
+                instagramHandle: instagramHandle.trim(),
+              },
+            }
+          : {}),
       });
       onClose();
     } catch (err) {
@@ -101,8 +127,15 @@ export function ProfileModal({
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
                 SIGNED IN AS
               </div>
-              <div style={{ fontWeight: 800, fontSize: 15 }}>
-                {user.email} <span className="ledger-paddle" style={{ marginLeft: 8 }}>{user.paddle}</span>
+              <div style={{ fontWeight: 800, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>{user.email}</span>
+                <span className="ledger-paddle">{user.paddle}</span>
+                {user.verifiedCreator && (
+                  <span className="status-pill emerald" style={{ fontSize: 10 }}>
+                    <BadgeCheck size={11} />
+                    <span>Verified Creator</span>
+                  </span>
+                )}
               </div>
             </div>
 
@@ -139,6 +172,66 @@ export function ProfileModal({
                 <option value="collector">Collector (Bidding & Copping)</option>
                 <option value="creator">Creator / Artist (Dropping 1-of-1 Pieces)</option>
               </select>
+            </div>
+
+            {/* Seller Payout Bank Details (for 90% settlement after Hub delivery) */}
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                <Building2 size={14} color="var(--ink-muted)" />
+                <span className="metric-label" style={{ margin: 0 }}>SELLER PAYOUT DETAILS (90% SETTLEMENT)</span>
+              </div>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="p-bank">Bank Name</label>
+                  <input
+                    id="p-bank"
+                    placeholder="GTBank / Access / Monzo / Chase"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="p-curr">Payout Currency</label>
+                  <select
+                    id="p-curr"
+                    value={payoutCurrency}
+                    onChange={(e) => setPayoutCurrency(e.target.value as 'NGN' | 'GBP' | 'USD')}
+                  >
+                    <option value="NGN">NGN (₦ Nigerian Bank)</option>
+                    <option value="GBP">GBP (£ UK Faster Payments)</option>
+                    <option value="USD">USD ($ Wire / ACH)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="p-acct-num">Account Number / IBAN</label>
+                  <input
+                    id="p-acct-num"
+                    placeholder="0123456789"
+                    value={accountNumber}
+                    onChange={(e) => setAccountNumber(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="p-acct-name">Account Holder Name</label>
+                  <input
+                    id="p-acct-name"
+                    placeholder="Chigozie Okeke"
+                    value={accountName}
+                    onChange={(e) => setAccountName(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="p-ig">Instagram / Portfolio Handle (Optional)</label>
+                <input
+                  id="p-ig"
+                  placeholder="@yourstudio"
+                  value={instagramHandle}
+                  onChange={(e) => setInstagramHandle(e.target.value)}
+                />
+              </div>
             </div>
 
             {error && <div className="banner-notice live">{error}</div>}

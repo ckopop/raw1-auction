@@ -1106,12 +1106,17 @@ export class OctionHub extends DurableObject {
 
   ensurePendingOrderForWonLot(lot, buyerId) {
     const db = this.getDb();
-    const existing = db.orders.find((o) => o.lotId === lot.id && o.buyerId === buyerId);
+    const existing = db.orders.find(
+      (o) => o.lotId === lot.id && o.buyerId === buyerId && o.status !== 'cancelled'
+    );
     if (existing) return existing;
 
     const buyer = db.users.find((u) => u.id === buyerId);
+    const seller = db.users.find((u) => u.id === lot.consignorId);
     const cfg = this.getPaymentConfig();
+    const winHours = Number(db.settings?.paymentWindowHours || 24);
     const totals = calculateOrderTotals(lot.currentBid, cfg.ngnRate, cfg.commissionRate);
+    const now = Date.now();
     const order = {
       id: `ord-${crypto.randomUUID().slice(0, 8)}`,
       lotId: lot.id,
@@ -1125,10 +1130,11 @@ export class OctionHub extends DurableObject {
       buyerPaddle: buyer?.paddle || lot.bids[lot.bids.length - 1]?.paddle || '#000',
       sellerId: lot.consignorId || 'studio-raw',
       sellerName: lot.consignorName || lot.creator,
+      sellerPayoutDetails: seller?.payoutDetails || null,
       ...totals,
       status: 'pending_payment',
       deliveryStage: 'pending_payment',
-      hubAddress: PLATFORM_HUB_ADDRESS,
+      hubAddress: cfg.hubAddress,
       sellerInboundTracking: null,
       buyerOutboundTracking: null,
       carrier: 'Oction Verified Express',
@@ -1139,7 +1145,8 @@ export class OctionHub extends DurableObject {
       reference: null,
       shippingAddress: null,
       messages: [],
-      createdAt: Date.now(),
+      createdAt: now,
+      paymentDeadlineAt: now + winHours * 60 * 60 * 1000,
       paidAt: null,
     };
     db.orders.unshift(order);
@@ -1438,6 +1445,19 @@ export class OctionHub extends DurableObject {
       if (body.city && String(body.city).trim()) user.city = String(body.city).trim().slice(0, 40);
       if (body.role === 'creator' || body.role === 'collector') {
         if (user.role !== 'admin') user.role = body.role;
+      }
+      if (body.payoutDetails && typeof body.payoutDetails === 'object') {
+        const pd = body.payoutDetails;
+        const bankName = String(pd.bankName || '').trim().slice(0, 80);
+        const accountNumber = String(pd.accountNumber || '').trim().slice(0, 40);
+        const accountName = String(pd.accountName || '').trim().slice(0, 80);
+        const currency = ['NGN', 'GBP', 'USD'].includes(String(pd.currency || '').toUpperCase())
+          ? String(pd.currency).toUpperCase()
+          : 'NGN';
+        const instagramHandle = String(pd.instagramHandle || '').trim().slice(0, 60);
+        if (bankName || accountNumber || accountName || instagramHandle) {
+          user.payoutDetails = { bankName, accountNumber, accountName, currency, instagramHandle };
+        }
       }
       this.saveState();
       return jsonResp({ user: sanitizeUser(user) });
@@ -2053,13 +2073,21 @@ export class OctionHub extends DurableObject {
             soldLots: db.lots.filter((l) => l.status === 'sold').length,
             unsoldLots: db.lots.filter((l) => l.status === 'unsold').length,
           },
-          settings: db.settings || {
-            commissionPercent: 10,
-            hubAddress: PLATFORM_HUB_ADDRESS,
-            ngnRate: Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+          settings: {
+            commissionPercent: db.settings?.commissionPercent ?? 10,
+            hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
+            ngnRate: db.settings?.ngnRate ?? Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+            paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
           },
           users: db.users.map(sanitizeUser),
-          orders: db.orders,
+          orders: db.orders.map((o) => {
+            const seller = db.users.find((u) => u.id === o.sellerId);
+            return {
+              ...o,
+              paymentDeadlineAt: o.paymentDeadlineAt || o.createdAt + 24 * 60 * 60 * 1000,
+              sellerPayoutDetails: seller?.payoutDetails || o.sellerPayoutDetails || null,
+            };
+          }),
           lots: db.lots.map((l) => sanitizeLotForClient(l, user.id)),
         });
       }
@@ -2074,26 +2102,102 @@ export class OctionHub extends DurableObject {
         }
         if (body.role === 'collector' || body.role === 'creator' || body.role === 'admin') target.role = body.role;
         if (typeof body.suspended === 'boolean') target.suspended = body.suspended;
+        if (typeof body.verifiedCreator === 'boolean') target.verifiedCreator = body.verifiedCreator;
         this.saveState();
         return jsonResp({ user: sanitizeUser(target) });
       }
 
       if (method === 'PATCH' && pathname === '/api/admin/settings') {
         const body = await request.json().catch(() => ({}));
-        const cur = db.settings || {
-          commissionPercent: 10,
-          hubAddress: PLATFORM_HUB_ADDRESS,
-          ngnRate: Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+        const cur = {
+          commissionPercent: db.settings?.commissionPercent ?? 10,
+          hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
+          ngnRate: db.settings?.ngnRate ?? Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+          paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
         };
         const comm = Number(body.commissionPercent);
         const ngn = Number(body.ngnRate);
+        const winH = Number(body.paymentWindowHours);
         db.settings = {
           commissionPercent: Number.isFinite(comm) && comm >= 1 && comm <= 30 ? Math.round(comm) : cur.commissionPercent,
           hubAddress: body.hubAddress && String(body.hubAddress).trim() ? String(body.hubAddress).trim() : cur.hubAddress,
           ngnRate: Number.isFinite(ngn) && ngn >= 100 && ngn <= 10000 ? Math.round(ngn) : cur.ngnRate,
+          paymentWindowHours: Number.isFinite(winH) && winH >= 1 && winH <= 168 ? Math.round(winH) : cur.paymentWindowHours,
         };
         this.saveState();
         return jsonResp({ settings: db.settings });
+      }
+
+      const adminOrderActionMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/(relist|offer-runner-up)$/);
+      if (method === 'POST' && adminOrderActionMatch) {
+        const order = db.orders.find((o) => o.id === decodeURIComponent(adminOrderActionMatch[1]));
+        const ordAction = adminOrderActionMatch[2];
+        if (!order) return jsonResp({ error: 'Order not found.' }, 404);
+        if (order.status === 'paid') return jsonResp({ error: 'Cannot modify a paid order.' }, 400);
+        const lot = db.lots.find((l) => l.id === order.lotId);
+        if (!lot) return jsonResp({ error: 'Associated drop not found.' }, 404);
+
+        const buyer = db.users.find((u) => u.id === order.buyerId);
+        if (ordAction === 'relist') {
+          if (buyer) buyer.nonPaymentStrikes = (buyer.nonPaymentStrikes || 0) + 1;
+          order.status = 'cancelled';
+          order.deliveryStage = 'cancelled';
+          order.cancelledAt = Date.now();
+          order.cancelReason = 'Unpaid winner — relisted by Oction Admin';
+          lot.bids = (lot.bids || []).filter((b) => b.bidderId !== order.buyerId);
+          if (lot.proxyBids) delete lot.proxyBids[order.buyerId];
+          lot.currentBid = lot.bids.length > 0 ? lot.bids[lot.bids.length - 1].amount : lot.startingPrice;
+          lot.status = 'live';
+          lot.paymentStatus = 'unpaid';
+          lot.endTime = Date.now() + 24 * 60 * 60 * 1000;
+          this.pushActivity({
+            id: `act-${crypto.randomUUID().slice(0, 8)}`,
+            type: 'listed',
+            lotId: lot.id,
+            lotNumber: lot.lotNumber,
+            lotTitle: lot.title,
+            paddle: 'HUB',
+            bidderName: 'Oction Admin',
+            amount: lot.currentBid,
+            message: `RELISTED · ${lot.lotNumber} reopened for 24h after unpaid winner (${order.buyerName})`,
+            timestamp: Date.now(),
+          });
+          this.saveState();
+          this.broadcast('reset', { time: Date.now() });
+          return jsonResp({ order, lot: sanitizeLotForClient(lot, user.id) });
+        }
+
+        const remainingBids = (lot.bids || []).filter((b) => b.bidderId !== order.buyerId);
+        if (remainingBids.length === 0) {
+          return jsonResp({ error: 'No runner-up bidder exists on this drop. Use Relist instead.' }, 400);
+        }
+        if (buyer) buyer.nonPaymentStrikes = (buyer.nonPaymentStrikes || 0) + 1;
+        order.status = 'cancelled';
+        order.deliveryStage = 'cancelled';
+        order.cancelledAt = Date.now();
+        order.cancelReason = 'Unpaid winner — reassigned to runner-up';
+        lot.bids = remainingBids;
+        if (lot.proxyBids) delete lot.proxyBids[order.buyerId];
+        const runnerUp = remainingBids[remainingBids.length - 1];
+        lot.currentBid = runnerUp.amount;
+        lot.status = 'sold';
+        lot.paymentStatus = 'pending_payment';
+        const newOrder = this.ensurePendingOrderForWonLot(lot, runnerUp.bidderId);
+        this.pushActivity({
+          id: `act-${crypto.randomUUID().slice(0, 8)}`,
+          type: 'settled',
+          lotId: lot.id,
+          lotNumber: lot.lotNumber,
+          lotTitle: lot.title,
+          paddle: runnerUp.paddle,
+          bidderName: runnerUp.bidderName,
+          amount: runnerUp.amount,
+          message: `RUNNER-UP OFFER · ${lot.lotNumber} awarded to ${runnerUp.bidderName} at $${runnerUp.amount.toLocaleString()}`,
+          timestamp: Date.now(),
+        });
+        this.saveState();
+        this.broadcast('reset', { time: Date.now() });
+        return jsonResp({ cancelledOrder: order, newOrder, lot: sanitizeLotForClient(lot, user.id) });
       }
 
       const adminStageMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/stage$/);
