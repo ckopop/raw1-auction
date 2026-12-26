@@ -47,12 +47,18 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { CertificateModal } from './components/CertificateModal';
 import { OrderTrackingModal } from './components/OrderTrackingModal';
 import { AdminPortal } from './components/AdminPortal';
+import { LegalPage } from './components/LegalPage';
+
+const LEGAL_VIEWS = ['terms', 'privacy', 'authenticity', 'refunds'] as const;
 
 function getInitialViewFromUrl(): NavView {
   try {
-    if (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')) {
-      return 'admin';
-    }
+    const p = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
+    if (p === '/terms') return 'terms';
+    if (p === '/privacy') return 'privacy';
+    if (p === '/authenticity') return 'authenticity';
+    if (p === '/refunds') return 'refunds';
   } catch {
     // ignore
   }
@@ -144,17 +150,20 @@ export function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Keep browser URL synced with /admin or /drop/:id
+  // Keep browser URL synced with /admin, legal pages, or /drop/:id
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.has('payment')) return;
+      const isLegal = (LEGAL_VIEWS as readonly string[]).includes(activeView);
       const targetPath =
         activeView === 'admin'
           ? '/admin'
-          : activeLotId
-            ? `/drop/${encodeURIComponent(activeLotId)}`
-            : '/';
+          : isLegal
+            ? `/${activeView}`
+            : activeLotId
+              ? `/drop/${encodeURIComponent(activeLotId)}`
+              : '/';
       if (window.location.pathname !== targetPath || params.has('drop')) {
         window.history.replaceState({}, '', targetPath);
       }
@@ -810,6 +819,16 @@ export function App() {
               </div>
             )}
           </>
+        ) : (LEGAL_VIEWS as readonly string[]).includes(activeView) ? (
+          <LegalPage
+            doc={activeView as 'terms' | 'privacy' | 'authenticity' | 'refunds'}
+            onChangeDoc={(doc) => {
+              setActiveLotId(null);
+              setActiveView(doc);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBackToFloor={() => setActiveView('catalogue')}
+          />
         ) : (
           <CollectorDashboard
             mode={activeView === 'watchlist' ? 'watchlist' : 'collection'}
@@ -838,7 +857,13 @@ export function App() {
         )}
       </main>
 
-      <Footer />
+      <Footer
+        onOpenLegal={(doc) => {
+          setActiveLotId(null);
+          setActiveView(doc);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
 
       {/* Live Bidding Room Modal */}
       {activeLot && (

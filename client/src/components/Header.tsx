@@ -12,7 +12,7 @@ import {
   UserCheck,
   Zap,
 } from 'lucide-react';
-import type { ActivityItem, NavView, ThemeMode, UserAccount } from '../types';
+import type { ActivityItem, LegalDocType, NavView, ThemeMode, UserAccount } from '../types';
 
 interface HeaderProps {
   activeView: NavView;
@@ -191,7 +191,7 @@ export function Header({
   );
 }
 
-export function Footer() {
+export function Footer({ onOpenLegal }: { onOpenLegal?: (doc: LegalDocType) => void }) {
   return (
     <footer
       style={{
@@ -213,7 +213,7 @@ export function Footer() {
           gap: '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <span
             style={{
               color: 'var(--ink)',
@@ -229,6 +229,35 @@ export function Footer() {
             1-OF-1 UNIQUE PIECES · 10% COMMISSION · PLATFORM-CONTROLLED HUB DELIVERY
           </span>
         </div>
+
+        <nav style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+          {(
+            [
+              ['terms', 'Terms'],
+              ['privacy', 'Privacy'],
+              ['authenticity', 'Authenticity & Hub'],
+              ['refunds', 'Refunds'],
+            ] as const
+          ).map(([doc, label]) => (
+            <a
+              key={doc}
+              href={`/${doc}`}
+              onClick={(e) => {
+                if (onOpenLegal) {
+                  e.preventDefault();
+                  onOpenLegal(doc);
+                }
+              }}
+              style={{ color: 'var(--ink-muted)', textDecoration: 'none' }}
+            >
+              {label}
+            </a>
+          ))}
+          <a href="mailto:support@oction.club" style={{ color: 'var(--ink-subtle)', textDecoration: 'none' }}>
+            support@oction.club
+          </a>
+        </nav>
+
         <div
           style={{
             fontFamily: 'var(--font-mono)',

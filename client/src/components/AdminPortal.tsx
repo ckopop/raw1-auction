@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Mail,
   Package,
   Radio,
   RefreshCw,
@@ -1292,6 +1293,50 @@ export function AdminPortal({
                     <br />1. Cloudflare Dashboard → <strong>Workers & Pages → oction → Settings → Variables and Secrets</strong> → Add secret <code>PAYSTACK_SECRET_KEY</code> (your <code>sk_live_…</code> or <code>sk_test_…</code> key) + optional <code>JWT_SECRET</code>.
                     <br />2. Paystack Dashboard → <strong>Settings → API Keys & Webhooks</strong> → Paste the Webhook URL & Callback URL above.
                   </div>
+                </div>
+
+                {/* Transactional Email Gateway & Recent Outbox */}
+                <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="metric-label" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Mail size={12} />
+                      <span>TRANSACTIONAL EMAIL GATEWAY & OUTBOX</span>
+                    </div>
+                    <span className={`status-pill ${data.emailLive ? 'emerald' : 'amber'}`}>
+                      {data.emailLive ? 'RESEND LIVE ACTIVE' : 'LOG-ONLY · ADD RESEND_API_KEY'}
+                    </span>
+                  </div>
+
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Automatically emails password reset codes, Paystack receipts, Seller Ship-to-Hub instructions, and tracking updates. Add <code>RESEND_API_KEY</code> (and optional <code>EMAIL_FROM</code>) as encrypted Cloudflare Worker secrets on <strong><code>oction</code></strong> to send live emails.
+                  </p>
+
+                  {(data.emailLog || []).length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--ink-subtle)', fontFamily: 'var(--font-mono)', padding: 12, border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+                      No outbound email events logged yet. Trigger Forgot Password or complete a checkout to see live dispatches here.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {(data.emailLog || []).slice(0, 8).map((em) => (
+                        <div key={em.id} className="ledger-row" style={{ fontSize: 12 }}>
+                          <div>
+                            <strong style={{ color: 'var(--ink)' }}>{em.subject}</strong>
+                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                              To: {em.to} · {em.type}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                            <span className={`status-pill ${em.status === 'sent' ? 'emerald' : em.status === 'failed' ? 'live' : 'neutral'}`} style={{ fontSize: 10 }}>
+                              {em.status}
+                            </span>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-subtle)' }}>
+                              {formatRelativeTime(em.timestamp, now)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>

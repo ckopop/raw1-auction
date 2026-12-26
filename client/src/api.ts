@@ -67,6 +67,28 @@ export async function logoutAccount() {
   return handleJson<{ ok: boolean }>(res);
 }
 
+export async function requestPasswordReset(email: string) {
+  const res = await apiFetch('/api/auth/forgot-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  return handleJson<{ ok: boolean; emailLive: boolean; message: string; sandboxCode?: string }>(res);
+}
+
+export async function confirmPasswordReset(payload: {
+  email: string;
+  code: string;
+  newPassword: string;
+}) {
+  const res = await apiFetch('/api/auth/reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ ok: boolean; user: UserAccount; token: string }>(res);
+}
+
 export async function updateAccountProfile(payload: {
   name?: string;
   city?: string;

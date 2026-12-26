@@ -211,6 +211,15 @@ export interface AdminSettings {
   paymentWindowHours?: number;
 }
 
+export interface EmailLogItem {
+  id: string;
+  to: string;
+  subject: string;
+  type: string;
+  status: 'sent' | 'logged' | 'failed' | 'sending';
+  timestamp: number;
+}
+
 export interface AdminOverview {
   stats: {
     totalGmv: number;
@@ -224,10 +233,14 @@ export interface AdminOverview {
     unsoldLots: number;
   };
   settings?: AdminSettings;
+  emailLive?: boolean;
+  emailLog?: EmailLogItem[];
   users: UserAccount[];
   orders: OrderRecord[];
   lots: Lot[];
 }
+
+export type LegalDocType = 'terms' | 'privacy' | 'authenticity' | 'refunds';
 
 export type CollectorProfile = UserAccount;
 
@@ -239,6 +252,6 @@ export interface ToastNotice {
   lotId?: string;
 }
 
-export type NavView = 'catalogue' | 'collection' | 'watchlist' | 'admin';
+export type NavView = 'catalogue' | 'collection' | 'watchlist' | 'admin' | LegalDocType;
 export type StatusFilter = 'all' | 'live' | 'ending-soon' | 'archive';
 export type SortOption = 'curated' | 'ending-soonest' | 'highest-bid' | 'most-active' | 'newest';

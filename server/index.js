@@ -170,6 +170,59 @@ app.get('/api/stream', (req, res) => {
   });
 });
 
+// ---- Transactional Email Engine (Resend-ready + Admin Outbox Audit Log) ----
+async function sendOctionEmail(db, { to, subject, type, headline, lines = [], ctaLabel, ctaUrl }) {
+  if (!to || !String(to).includes('@')) return { status: 'skipped' };
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM || 'OCTION™ <onboarding@resend.dev>';
+  const entry = {
+    id: `em-${crypto.randomUUID().slice(0, 8)}`,
+    to: String(to).trim().toLowerCase(),
+    subject: String(subject || '').slice(0, 140),
+    type: type || 'notice',
+    status: apiKey ? 'sending' : 'logged',
+    timestamp: Date.now(),
+  };
+  if (!Array.isArray(db.emailLog)) db.emailLog = [];
+  db.emailLog.unshift(entry);
+  if (db.emailLog.length > 40) db.emailLog.length = 40;
+
+  if (!apiKey) {
+    saveDb();
+    return entry;
+  }
+
+  const htmlLines = lines
+    .map((l) => `<p style="margin:0 0 12px;color:#d4d4d8;font-size:14px;line-height:1.6;">${String(l)}</p>`)
+    .join('');
+  const ctaHtml = ctaUrl
+    ? `<p style="margin:22px 0 0;"><a href="${ctaUrl}" style="display:inline-block;background:#f4f4f5;color:#0c0c0e;text-decoration:none;font-weight:700;font-size:13px;padding:11px 20px;border-radius:6px;letter-spacing:0.04em;text-transform:uppercase;">${ctaLabel || 'Open OCTION™'}</a></p>`
+    : '';
+  const html = `<div style="background:#0c0c0e;padding:28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f4f4f5;">
+    <div style="max-width:520px;margin:0 auto;background:#141417;border:1px solid #27272a;border-radius:8px;padding:26px;">
+      <div style="font-size:11px;letter-spacing:0.14em;color:#a1a1aa;text-transform:uppercase;margin-bottom:10px;">OCTION™ · 1-OF-1 AUCTION HOUSE</div>
+      <h1 style="margin:0 0 14px;font-size:20px;line-height:1.25;color:#f4f4f5;">${headline || subject}</h1>
+      ${htmlLines}
+      ${ctaHtml}
+      <hr style="border:none;border-top:1px solid #27272a;margin:24px 0 14px;" />
+      <p style="margin:0;color:#71717a;font-size:11px;">Platform-Controlled Hub Delivery · 10% Commission · Verified 1-of-1 Provenance</p>
+    </div>
+  </div>`;
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to: [entry.to], subject: entry.subject, html }),
+    });
+    entry.status = res.ok ? 'sent' : 'failed';
+  } catch {
+    entry.status = 'failed';
+  }
+  saveDb();
+  return entry;
+}
+
 // ---- Order Helper (Oction 10% commission + Platform-Controlled Delivery) ----
 function ensurePendingOrderForWonLot(db, lot, buyerId) {
   const existing = db.orders.find(
@@ -431,6 +484,83 @@ app.post('/api/auth/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const db = getDb();
+  const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  const user = db.users.find((u) => u.email === cleanEmail);
+  const emailLive = Boolean(process.env.RESEND_API_KEY);
+  if (!user) {
+    return res.json({
+      ok: true,
+      emailLive,
+      message: 'If an account exists for that email, a 6-digit reset code has been dispatched.',
+    });
+  }
+
+  const code = String(100000 + Math.floor(Math.random() * 900000));
+  user.passwordReset = {
+    codeHash: crypto.createHash('sha256').update(code).digest('hex'),
+    expiresAt: Date.now() + 15 * 60 * 1000,
+  };
+  saveDb();
+
+  await sendOctionEmail(db, {
+    to: user.email,
+    subject: `Your OCTION™ Password Reset Code: ${code}`,
+    type: 'password_reset',
+    headline: 'Reset Your OCTION™ Password',
+    lines: [
+      `Hi ${user.name}, use the 6-digit verification code below to reset your password:`,
+      `<strong style="font-size:24px;letter-spacing:0.18em;color:#ffffff;">${code}</strong>`,
+      'This code expires in 15 minutes. If you did not request this, you can safely ignore this email.',
+    ],
+  });
+
+  return res.json({
+    ok: true,
+    emailLive,
+    ...(emailLive ? {} : { sandboxCode: code }),
+    message: emailLive
+      ? 'A 6-digit password reset code has been emailed to you.'
+      : 'Email gateway is in Log-Only mode — use the sandbox reset code below to test.',
+  });
+});
+
+app.post('/api/auth/reset-password', (req, res) => {
+  const db = getDb();
+  const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').trim();
+  const newPassword = String(req.body?.newPassword || '');
+
+  if (!cleanEmail || !code || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Provide your email, 6-digit reset code, and a new password (min 6 chars).' });
+  }
+  const user = db.users.find((u) => u.email === cleanEmail);
+  if (!user || !user.passwordReset) {
+    return res.status(400).json({ error: 'Invalid or expired reset code.' });
+  }
+  if (Date.now() > user.passwordReset.expiresAt) {
+    delete user.passwordReset;
+    saveDb();
+    return res.status(400).json({ error: 'Reset code expired. Request a new code.' });
+  }
+  const providedHash = crypto.createHash('sha256').update(code).digest('hex');
+  if (providedHash !== user.passwordReset.codeHash) {
+    return res.status(400).json({ error: 'Incorrect reset code.' });
+  }
+
+  user.passwordHash = hashPassword(newPassword);
+  delete user.passwordReset;
+  saveDb();
+
+  const token = signSessionToken(user);
+  setSessionCookie(res, token);
+  return res.json({ ok: true, user: sanitizeUser(user), token });
+});
+
 app.patch('/api/auth/me', requireAuth, (req, res) => {
   const db = getDb();
   const user = db.users.find((u) => u.id === req.user.id);
@@ -544,6 +674,39 @@ function finalizeOrderPayment(db, { order, lot, provider = 'paystack', mode = 'l
     });
   }
   broadcast('order_updated', { order });
+
+  // Dispatch Buyer receipt & Seller Ship-to-Hub instructions
+  const origin = process.env.APP_URL || 'https://oction-club.pages.dev';
+  if (buyer?.email) {
+    void sendOctionEmail(db, {
+      to: buyer.email,
+      subject: `Payment Verified · ${order.lotNumber} (${order.lotTitle})`,
+      type: 'order_paid_buyer',
+      headline: `You Copped ${order.lotNumber}`,
+      lines: [
+        `Your Paystack payment of $${order.totalUsd.toLocaleString()} (Ref: ${order.reference}) is confirmed.`,
+        `The seller (${order.sellerName}) has been instructed to ship to the Oction Verification Hub for inspection before tracked dispatch to your address.`,
+      ],
+      ctaLabel: 'Track Delivery',
+      ctaUrl: `${origin}/`,
+    });
+  }
+  const seller = db.users.find((u) => u.id === order.sellerId);
+  if (seller?.email) {
+    void sendOctionEmail(db, {
+      to: seller.email,
+      subject: `Piece Sold & Paid — Ship ${order.lotNumber} to Oction Hub`,
+      type: 'order_paid_seller',
+      headline: `Ship ${order.lotNumber} to Oction Hub`,
+      lines: [
+        `Buyer ${order.buyerName} has paid for "${order.lotTitle}" (Hammer: $${order.subtotalUsd.toLocaleString()}).`,
+        `Your 90% net payout ($${order.sellerPayoutUsd.toLocaleString()} after 10% commission) is locked in escrow and releases on verified buyer delivery.`,
+        `Ship the piece to: ${order.hubAddress}`,
+      ],
+      ctaLabel: 'Enter Inbound Tracking #',
+      ctaUrl: `${origin}/`,
+    });
+  }
   return { alreadyPaid: false, order, lot };
 }
 
@@ -820,6 +983,8 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, (req, res) => {
       ngnRate: db.settings?.ngnRate ?? Number(process.env.NGN_EXCHANGE_RATE || 1600),
       paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
     },
+    emailLive: Boolean(process.env.RESEND_API_KEY),
+    emailLog: (db.emailLog || []).slice(0, 25),
     users: db.users.map(sanitizeUser),
     orders: db.orders.map((o) => {
       const seller = db.users.find((u) => u.id === o.sellerId);

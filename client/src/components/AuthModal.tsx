@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Flame, KeyRound, LogIn, ShieldCheck, UserPlus, X } from 'lucide-react';
-import { loginAccount, registerAccount } from '../api';
+import { ArrowLeft, Flame, KeyRound, LogIn, Mail, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { confirmPasswordReset, loginAccount, registerAccount, requestPasswordReset } from '../api';
 import type { UserAccount } from '../types';
 
 interface AuthModalProps {
@@ -16,12 +16,17 @@ export function AuthModal({
   onAuthenticated,
   onClose,
 }: AuthModalProps) {
-  const [tab, setTab] = useState<'login' | 'register'>(initialTab);
+  const [tab, setTab] = useState<'login' | 'register' | 'reset'>(initialTab);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [city, setCity] = useState('Lagos');
   const [role, setRole] = useState<'collector' | 'creator'>('collector');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [resetSent, setResetSent] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [sandboxCode, setSandboxCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +35,19 @@ export function AuthModal({
     setError(null);
     setLoading(true);
     try {
+      if (tab === 'reset') {
+        if (!resetSent) {
+          const res = await requestPasswordReset(email);
+          setResetSent(true);
+          setResetNotice(res.message);
+          setSandboxCode(res.sandboxCode || null);
+        } else {
+          const res = await confirmPasswordReset({ email, code: resetCode, newPassword });
+          onAuthenticated(res.user);
+          onClose();
+        }
+        return;
+      }
       const res =
         tab === 'login'
           ? await loginAccount({ email, password })
@@ -75,7 +93,11 @@ export function AuthModal({
                 textTransform: 'uppercase',
               }}
             >
-              {tab === 'login' ? 'Sign In To The Floor' : 'Claim Your Bidder Tag'}
+              {tab === 'login'
+                ? 'Sign In To The Floor'
+                : tab === 'register'
+                  ? 'Claim Your Bidder Tag'
+                  : 'Reset Password'}
             </h2>
           </div>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -91,30 +113,48 @@ export function AuthModal({
             </div>
           )}
 
-          <div className="mode-switch">
+          {tab !== 'reset' ? (
+            <div className="mode-switch">
+              <button
+                type="button"
+                className={`mode-btn ${tab === 'login' ? 'active' : ''}`}
+                onClick={() => {
+                  setTab('login');
+                  setError(null);
+                }}
+              >
+                <LogIn size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
+                Sign In
+              </button>
+              <button
+                type="button"
+                className={`mode-btn ${tab === 'register' ? 'active' : ''}`}
+                onClick={() => {
+                  setTab('register');
+                  setError(null);
+                }}
+              >
+                <UserPlus size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
+                Create Account
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              className={`mode-btn ${tab === 'login' ? 'active' : ''}`}
+              className="btn-secondary"
+              style={{ alignSelf: 'flex-start', padding: '5px 10px', fontSize: 11.5 }}
               onClick={() => {
                 setTab('login');
+                setResetSent(false);
+                setResetNotice(null);
+                setSandboxCode(null);
                 setError(null);
               }}
             >
-              <LogIn size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
-              Sign In
+              <ArrowLeft size={13} />
+              <span>Back to Sign In</span>
             </button>
-            <button
-              type="button"
-              className={`mode-btn ${tab === 'register' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('register');
-                setError(null);
-              }}
-            >
-              <UserPlus size={13} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
-              Create Account
-            </button>
-          </div>
+          )}
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="field">
@@ -130,19 +170,90 @@ export function AuthModal({
               />
             </div>
 
-            <div className="field">
-              <label htmlFor="auth-pass">Password *</label>
-              <input
-                id="auth-pass"
-                type="password"
-                required
-                minLength={6}
-                autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
-                placeholder="Min 6 characters"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
+            {tab === 'reset' ? (
+              <>
+                {resetNotice && (
+                  <div className="banner-notice emerald">
+                    <Mail size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div>
+                      <div>{resetNotice}</div>
+                      {sandboxCode && (
+                        <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, marginTop: 4 }}>
+                          SANDBOX CODE: {sandboxCode}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {resetSent && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="auth-code">6-Digit Reset Code *</label>
+                      <input
+                        id="auth-code"
+                        required
+                        placeholder="123456"
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        style={{ fontFamily: 'var(--font-mono)', letterSpacing: '0.14em' }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="auth-newpass">New Password *</label>
+                      <input
+                        id="auth-newpass"
+                        type="password"
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Min 6 characters"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label htmlFor="auth-pass">Password *</label>
+                  {tab === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab('reset');
+                        setResetSent(false);
+                        setResetNotice(null);
+                        setSandboxCode(null);
+                        setError(null);
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        color: 'var(--ink-muted)',
+                        fontSize: 11.5,
+                        textDecoration: 'underline',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="auth-pass"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
+                  placeholder="Min 6 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+            )}
 
             {tab === 'register' && (
               <>
@@ -188,10 +299,14 @@ export function AuthModal({
               <ShieldCheck size={16} />
               <span>
                 {loading
-                  ? 'AUTHENTICATING…'
+                  ? 'WORKING…'
                   : tab === 'login'
                     ? 'SIGN IN & ENTER FLOOR'
-                    : 'CREATE ACCOUNT & GET TAG'}
+                    : tab === 'register'
+                      ? 'CREATE ACCOUNT & GET TAG'
+                      : resetSent
+                        ? 'SET NEW PASSWORD & SIGN IN'
+                        : 'SEND 6-DIGIT RESET CODE'}
               </span>
             </button>
           </form>
