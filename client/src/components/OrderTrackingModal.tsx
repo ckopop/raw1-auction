@@ -148,19 +148,47 @@ export function OrderTrackingModal({
 
           {/* Tracking Numbers Box */}
           <div className="form-grid-2">
-            <div style={{ border: '2px solid var(--border)', padding: 11, background: 'var(--surface)' }}>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 11, background: 'var(--surface)' }}>
               <div className="metric-label">Seller → Hub Tracking</div>
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 700 }}>
                 {order.sellerInboundTracking || 'Awaiting seller dispatch'}
               </div>
             </div>
-            <div style={{ border: '2px solid var(--border)', padding: 11, background: 'var(--surface)' }}>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 11, background: 'var(--surface)' }}>
               <div className="metric-label">Hub → Buyer Tracking ({order.carrier})</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 700, color: order.buyerOutboundTracking ? 'var(--lime)' : 'var(--ink-muted)' }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 700, color: order.buyerOutboundTracking ? 'var(--emerald)' : 'var(--ink-muted)' }}>
                 {order.buyerOutboundTracking || 'Generated after Hub inspection'}
               </div>
             </div>
           </div>
+
+          {/* Buyer Delivery Address (visible to Buyer & Hub Admin only — seller ships to Hub) */}
+          {(order.buyerId === user.id || user.role === 'admin') && order.shippingAddress && (
+            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 12, background: 'var(--surface-alt)' }}>
+              <div className="metric-label" style={{ marginBottom: 4 }}>BUYER DELIVERY DESTINATION (PRIVATE TO BUYER & HUB)</div>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>
+                {order.shippingAddress.fullName}
+                {order.shippingAddress.phone ? ` · ${order.shippingAddress.phone}` : ''}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                {[
+                  order.shippingAddress.line1,
+                  order.shippingAddress.line2,
+                  order.shippingAddress.city,
+                  order.shippingAddress.state,
+                  order.shippingAddress.postalCode,
+                  order.shippingAddress.country,
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
+              </div>
+              {order.shippingAddress.deliveryNotes && (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginTop: 4 }}>
+                  Courier note: {order.shippingAddress.deliveryNotes}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 5-Stage Platform Delivery Stepper */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -4,6 +4,7 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  Copy,
   DollarSign,
   ExternalLink,
   Gavel,
@@ -673,6 +674,7 @@ export function AdminPortal({
                               </div>
                               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
                                 Order {ord.id} · Buyer {ord.buyerName} ({ord.buyerPaddle}) · Seller {ord.sellerName}
+                                {ord.verifiedVia && ` · Verified via ${ord.verifiedVia.toUpperCase()}`}
                               </div>
                             </div>
 
@@ -682,6 +684,38 @@ export function AdminPortal({
                               <div style={{ color: 'var(--ink-muted)' }}>Seller Net (90%): {formatCurrency(ord.sellerPayoutUsd)}</div>
                             </div>
                           </div>
+
+                          {/* Buyer Shipping Destination for Hub Label Printing */}
+                          {ord.shippingAddress ? (
+                            <div style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', fontSize: 12.5 }}>
+                              <div className="metric-label" style={{ marginBottom: 3 }}>SHIP-TO BUYER ADDRESS</div>
+                              <div>
+                                <strong>{ord.shippingAddress.fullName}</strong>
+                                {ord.shippingAddress.phone ? ` · ${ord.shippingAddress.phone}` : ''}
+                              </div>
+                              <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>
+                                {[
+                                  ord.shippingAddress.line1,
+                                  ord.shippingAddress.line2,
+                                  ord.shippingAddress.city,
+                                  ord.shippingAddress.state,
+                                  ord.shippingAddress.postalCode,
+                                  ord.shippingAddress.country,
+                                ]
+                                  .filter(Boolean)
+                                  .join(', ')}
+                              </div>
+                              {ord.shippingAddress.deliveryNotes && (
+                                <div style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginTop: 3 }}>
+                                  Courier note: {ord.shippingAddress.deliveryNotes}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 12, color: 'var(--ink-subtle)', fontFamily: 'var(--font-mono)' }}>
+                              Shipping address will be saved once buyer completes Paystack checkout.
+                            </div>
+                          )}
 
                           {/* Custom carrier/tracking input when inspecting at Hub */}
                           {ord.deliveryStage === 'hub_inspecting' && (
@@ -1018,6 +1052,71 @@ export function AdminPortal({
                     </button>
                   </div>
                 </form>
+
+                {/* Paystack Live Gateway & Signed Webhook Configuration */}
+                <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="metric-label" style={{ margin: 0 }}>PAYSTACK LIVE GATEWAY & WEBHOOK</div>
+                    <span className={`status-pill ${paymentConfig.paystackLive ? 'emerald' : 'amber'}`}>
+                      {paymentConfig.paystackLive ? 'LIVE SECRET ACTIVE' : 'SANDBOX · ADD SECRET KEY'}
+                    </span>
+                  </div>
+
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Paste this signed webhook URL in your Paystack Dashboard under <strong>Settings → API Keys & Webhooks</strong>.
+                    Every webhook is verified using <code>HMAC-SHA512</code> against <code>x-paystack-signature</code> so paid orders confirm automatically even if a buyer closes their tab.
+                  </p>
+
+                  <div className="field">
+                    <label>Live Paystack Webhook URL</label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        readOnly
+                        value={`${window.location.origin}/api/webhooks/paystack`}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(`${window.location.origin}/api/webhooks/paystack`);
+                          flashNotice('Copied Paystack Webhook URL.');
+                        }}
+                      >
+                        <Copy size={13} />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label>Paystack Callback URL</label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        readOnly
+                        value={`${window.location.origin}/`}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(`${window.location.origin}/`);
+                          flashNotice('Copied Paystack Callback URL.');
+                        }}
+                      >
+                        <Copy size={13} />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 12, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
+                    <strong>Going Live Checklist:</strong>
+                    <br />1. Cloudflare Dashboard → <strong>Workers & Pages → oction → Settings → Variables and Secrets</strong> → Add secret <code>PAYSTACK_SECRET_KEY</code> (your <code>sk_live_…</code> or <code>sk_test_…</code> key) + optional <code>JWT_SECRET</code>.
+                    <br />2. Paystack Dashboard → <strong>Settings → API Keys & Webhooks</strong> → Paste the Webhook URL & Callback URL above.
+                  </div>
+                </div>
 
                 <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div className="metric-label">FLOOR CONTROLS & TESTING</div>

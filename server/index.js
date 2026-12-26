@@ -31,7 +31,9 @@ import {
   initPaystackCheckout,
   initStripeCheckout,
   PLATFORM_HUB_ADDRESS,
+  validateAndNormalizeShippingAddress,
   verifyPaystackTransaction,
+  verifyPaystackWebhookSignature,
   verifyStripeSession,
 } from './payments.js';
 
@@ -60,7 +62,14 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 app.set('trust proxy', 1);
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: '5mb' }));
+app.use(
+  express.json({
+    limit: '5mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf.toString('utf8');
+    },
+  })
+);
 app.use('/uploads', express.static(UPLOADS_DIR));
 if (fs.existsSync(PUBLIC_LOTS_DIR)) {
   app.use(express.static(PUBLIC_LOTS_DIR));
@@ -459,6 +468,133 @@ app.get('/api/orders', requireAuth, (req, res) => {
   res.json({ orders: myOrders, paymentConfig: getPaymentConfig() });
 });
 
+function finalizeOrderPayment(db, { order, lot, provider = 'paystack', mode = 'live', reference, channel, verifiedVia = 'callback' }) {
+  if (order.status === 'paid') {
+    return { alreadyPaid: true, order, lot };
+  }
+  const now = Date.now();
+  order.status = 'paid';
+  order.deliveryStage = 'paid';
+  order.provider = provider;
+  order.mode = mode;
+  order.reference = reference || order.reference;
+  order.paymentChannel = String(channel || 'Paystack Card / Transfer');
+  order.verifiedVia = verifiedVia;
+  order.paidAt = now;
+  if (!Array.isArray(order.messages)) order.messages = [];
+  order.messages.push({
+    id: `om-${crypto.randomUUID().slice(0, 8)}`,
+    senderId: 'system',
+    senderName: 'Oction Logistics Hub',
+    senderRole: 'admin',
+    text: `Payment verified (${provider.toUpperCase()} via ${verifiedVia}). Seller (${order.sellerName}) has been notified to ship to Oction Hub: ${order.hubAddress}.`,
+    timestamp: now,
+  });
+
+  if (lot) {
+    lot.paymentStatus = 'paid';
+    lot.paymentProvider = provider;
+    lot.paymentReference = order.reference;
+    lot.paidAt = now;
+  }
+
+  const buyer = db.users.find((u) => u.id === order.buyerId);
+  const activityEntry = {
+    id: `act-${crypto.randomUUID().slice(0, 8)}`,
+    type: 'settled',
+    lotId: order.lotId,
+    lotNumber: order.lotNumber,
+    lotTitle: order.lotTitle,
+    paddle: buyer?.paddle || order.buyerPaddle || '#000',
+    bidderName: buyer?.name || order.buyerName,
+    amount: order.totalUsd,
+    message: `VERIFIED PAID (${provider.toUpperCase()}) · ${order.lotNumber} locked by ${buyer?.name || order.buyerName}`,
+    timestamp: now,
+  };
+  pushActivity(activityEntry);
+  saveDb();
+
+  if (lot) {
+    broadcast('order_paid', {
+      orderId: order.id,
+      lot: sanitizeLotForClient(lot),
+      buyerId: order.buyerId,
+      activity: activityEntry,
+    });
+  }
+  broadcast('order_updated', { order });
+  return { alreadyPaid: false, order, lot };
+}
+
+// Signed Paystack Webhook (HMAC-SHA512 x-paystack-signature)
+app.get('/api/webhooks/paystack', (_req, res) => {
+  res.json({
+    ok: true,
+    provider: 'paystack',
+    configured: Boolean(process.env.PAYSTACK_SECRET_KEY),
+    signatureAlgorithm: 'HMAC-SHA512',
+    header: 'x-paystack-signature',
+  });
+});
+
+app.post('/api/webhooks/paystack', (req, res) => {
+  const sigHeader = req.get('x-paystack-signature') || '';
+  const rawBody = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body || {});
+  const check = verifyPaystackWebhookSignature(rawBody, sigHeader);
+
+  if (!check.configured) {
+    return res.status(503).json({ error: 'PAYSTACK_SECRET_KEY is not configured on the server.' });
+  }
+  if (!check.valid) {
+    return res.status(401).json({ error: 'Invalid Paystack webhook signature.' });
+  }
+
+  const event = req.body?.event;
+  const data = req.body?.data || {};
+  if (event !== 'charge.success') {
+    return res.json({ received: true, ignored: event || 'unknown' });
+  }
+
+  const db = getDb();
+  const orderId = data.metadata?.orderId;
+  const ref = data.reference;
+  const order = db.orders.find(
+    (o) => (orderId && o.id === orderId) || (ref && o.reference === ref)
+  );
+  if (!order) {
+    return res.status(200).json({ received: true, matched: false });
+  }
+
+  const currency = String(data.currency || 'NGN').toUpperCase();
+  const expectedMinor = currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
+  const paidMinor = Number(data.amount || 0);
+  if (!Number.isFinite(paidMinor) || paidMinor + 100 < expectedMinor) {
+    return res.status(400).json({ error: 'Webhook amount is lower than order total.' });
+  }
+
+  const lot = db.lots.find((l) => l.id === order.lotId);
+  const channelText = data.channel
+    ? `Paystack ${String(data.channel).toUpperCase()}${data.authorization?.last4 ? ` •••• ${data.authorization.last4}` : ''}`
+    : 'Paystack Live Webhook';
+
+  const result = finalizeOrderPayment(db, {
+    order,
+    lot,
+    provider: 'paystack',
+    mode: 'live',
+    reference: ref || order.reference,
+    channel: channelText,
+    verifiedVia: 'webhook',
+  });
+
+  return res.json({
+    received: true,
+    matched: true,
+    alreadyPaid: result.alreadyPaid,
+    orderId: order.id,
+  });
+});
+
 app.post('/api/orders/checkout', requireAuth, async (req, res) => {
   try {
     const db = getDb();
@@ -485,15 +621,12 @@ app.post('/api/orders/checkout', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'This drop has already been paid for.' });
     }
 
-    if (shippingAddress && typeof shippingAddress === 'object') {
-      order.shippingAddress = {
-        fullName: String(shippingAddress.fullName || req.user.name).trim(),
-        line1: String(shippingAddress.line1 || '').trim(),
-        city: String(shippingAddress.city || req.user.city).trim(),
-        country: String(shippingAddress.country || '').trim(),
-        phone: String(shippingAddress.phone || '').trim(),
-      };
+    const validatedAddress = validateAndNormalizeShippingAddress(shippingAddress);
+    if (!validatedAddress.ok) {
+      return res.status(400).json({ error: validatedAddress.error });
     }
+    order.shippingAddress = validatedAddress.address;
+    req.user.savedShippingAddress = validatedAddress.address;
 
     const originUrl =
       process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
@@ -539,49 +672,14 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Payment has not been completed yet.' });
     }
 
-    const now = Date.now();
-    order.status = 'paid';
-    order.deliveryStage = 'paid';
-    order.provider = provider;
-    order.mode = verification.mode;
-    order.reference = verification.reference || ref;
-    order.paymentChannel = String(req.body?.channel || 'Paystack Card / Transfer');
-    order.paidAt = now;
-    if (!Array.isArray(order.messages)) order.messages = [];
-    order.messages.push({
-      id: `om-${crypto.randomUUID().slice(0, 8)}`,
-      senderId: 'system',
-      senderName: 'Oction Logistics Hub',
-      senderRole: 'admin',
-      text: `Payment verified (${provider.toUpperCase()}). Seller (${order.sellerName}) has been notified to ship to Oction Hub: ${order.hubAddress}.`,
-      timestamp: now,
-    });
-
-    lot.paymentStatus = 'paid';
-    lot.paymentProvider = provider;
-    lot.paymentReference = order.reference;
-    lot.paidAt = now;
-
-    const activityEntry = {
-      id: `act-${crypto.randomUUID().slice(0, 8)}`,
-      type: 'settled',
-      lotId: lot.id,
-      lotNumber: lot.lotNumber,
-      lotTitle: lot.title,
-      paddle: req.user.paddle,
-      bidderName: req.user.name,
-      amount: order.totalUsd,
-      message: `VERIFIED PAID (${provider.toUpperCase()}) · ${lot.lotNumber} locked by ${req.user.name}`,
-      timestamp: now,
-    };
-    pushActivity(activityEntry);
-    saveDb();
-
-    broadcast('order_paid', {
-      orderId: order.id,
-      lot: sanitizeLotForClient(lot),
-      buyerId: req.user.id,
-      activity: activityEntry,
+    finalizeOrderPayment(db, {
+      order,
+      lot,
+      provider,
+      mode: verification.mode,
+      reference: verification.reference || ref,
+      channel: String(req.body?.channel || 'Paystack Card / Transfer'),
+      verifiedVia: 'callback',
     });
 
     res.json({

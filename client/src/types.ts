@@ -103,6 +103,7 @@ export interface UserAccount {
   city: string;
   role: 'collector' | 'creator' | 'admin';
   suspended?: boolean;
+  savedShippingAddress?: ShippingAddress | null;
   createdAt: number;
 }
 
@@ -135,10 +136,14 @@ export interface OrderMessage {
 
 export interface ShippingAddress {
   fullName: string;
-  line1: string;
-  city: string;
-  country: string;
   phone: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  state?: string;
+  postalCode?: string;
+  country: string;
+  deliveryNotes?: string;
 }
 
 export interface OrderRecord {
@@ -176,6 +181,7 @@ export interface OrderRecord {
   mode: 'live' | 'sandbox' | null;
   reference: string | null;
   paymentChannel?: string;
+  verifiedVia?: 'callback' | 'webhook';
   shippingAddress: ShippingAddress | null;
   messages: OrderMessage[];
   createdAt: number;

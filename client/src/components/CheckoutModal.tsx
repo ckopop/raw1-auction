@@ -32,14 +32,21 @@ export function CheckoutModal({
 }: CheckoutModalProps) {
   const [paystackChannel, setPaystackChannel] = useState<'card' | 'transfer' | 'ussd'>('card');
 
-  // Shipping address
-  const [fullName, setFullName] = useState(user.name);
-  const [line1, setLine1] = useState('');
-  const [city, setCity] = useState(user.city || 'Lagos');
+  const saved = user.savedShippingAddress;
+
+  // Shipping address (auto-prefilled from saved profile address if present)
+  const [fullName, setFullName] = useState(saved?.fullName || user.name);
+  const [phone, setPhone] = useState(saved?.phone || '');
+  const [line1, setLine1] = useState(saved?.line1 || '');
+  const [line2, setLine2] = useState(saved?.line2 || '');
+  const [city, setCity] = useState(saved?.city || user.city || 'Lagos');
+  const [stateRegion, setStateRegion] = useState(saved?.state || '');
+  const [postalCode, setPostalCode] = useState(saved?.postalCode || '');
   const [country, setCountry] = useState(
-    (user.city || '').toLowerCase().includes('lagos') ? 'Nigeria' : 'United Kingdom'
+    saved?.country ||
+      ((user.city || '').toLowerCase().includes('lagos') ? 'Nigeria' : 'United Kingdom')
   );
-  const [phone, setPhone] = useState('');
+  const [deliveryNotes, setDeliveryNotes] = useState(saved?.deliveryNotes || '');
 
   // Sandbox card inputs (used only when PAYSTACK_SECRET_KEY is not configured in .env)
   const [cardNumber, setCardNumber] = useState('4084 0840 8408 4081');
@@ -74,8 +81,13 @@ export function CheckoutModal({
   async function handleContinueToPayment(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!fullName.trim() || !line1.trim() || !city.trim() || !country.trim()) {
-      setError('Complete your delivery address so we can ship your 1-of-1 piece.');
+    const digitsOnly = phone.replace(/\D/g, '');
+    if (!fullName.trim() || !line1.trim() || !city.trim() || !stateRegion.trim() || !country.trim()) {
+      setError('Complete all required delivery fields so Oction Hub can ship your 1-of-1 piece.');
+      return;
+    }
+    if (digitsOnly.length < 7) {
+      setError('Enter a valid phone / WhatsApp number (at least 7 digits) for courier delivery.');
       return;
     }
 
@@ -86,10 +98,14 @@ export function CheckoutModal({
         provider: 'paystack',
         shippingAddress: {
           fullName: fullName.trim(),
-          line1: line1.trim(),
-          city: city.trim(),
-          country: country.trim(),
           phone: phone.trim(),
+          line1: line1.trim(),
+          line2: line2.trim(),
+          city: city.trim(),
+          state: stateRegion.trim(),
+          postalCode: postalCode.trim(),
+          country: country.trim(),
+          deliveryNotes: deliveryNotes.trim(),
         },
       });
       setOrder(res.order);
@@ -173,18 +189,19 @@ export function CheckoutModal({
               gap: 14,
               alignItems: 'center',
               background: 'var(--surface-alt)',
-              border: '2.5px solid var(--border)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
               padding: 14,
             }}
           >
             <img
               src={lot.imageUrl}
               alt={lot.title}
-              style={{ width: 64, height: 84, objectFit: 'cover', border: '2px solid var(--border)' }}
+              style={{ width: 64, height: 84, objectFit: 'cover', border: '1px solid var(--border)', borderRadius: 4 }}
             />
             <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 700, color: 'var(--lime)' }}>
-                {lot.lotNumber} // {lot.certificateId}
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
+                {lot.lotNumber} · {lot.certificateId}
               </div>
               <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 800, textTransform: 'uppercase' }}>
                 {lot.title}
@@ -224,14 +241,16 @@ export function CheckoutModal({
 
               <div className="form-grid-2">
                 <div className="field">
-                  <label htmlFor="sh-name">Recipient Name *</label>
+                  <label htmlFor="sh-name">Recipient Full Name *</label>
                   <input id="sh-name" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
                 </div>
                 <div className="field">
-                  <label htmlFor="sh-phone">Phone / WhatsApp</label>
+                  <label htmlFor="sh-phone">Phone / WhatsApp *</label>
                   <input
                     id="sh-phone"
-                    placeholder="+234 / +44 …"
+                    type="tel"
+                    required
+                    placeholder="+234 801 234 5678 / +44 7700 900123"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                   />
@@ -243,9 +262,19 @@ export function CheckoutModal({
                 <input
                   id="sh-line1"
                   required
-                  placeholder="22 Admiralty Way, Lekki / 14 Redchurch Street"
+                  placeholder="22 Admiralty Way, Lekki Phase 1 / 14 Redchurch Street"
                   value={line1}
                   onChange={(e) => setLine1(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="sh-line2">Apartment, Suite, or Landmark (Optional)</label>
+                <input
+                  id="sh-line2"
+                  placeholder="Flat 4B, Estate Gate, or nearest landmark"
+                  value={line2}
+                  onChange={(e) => setLine2(e.target.value)}
                 />
               </div>
 
@@ -255,9 +284,41 @@ export function CheckoutModal({
                   <input id="sh-city" required value={city} onChange={(e) => setCity(e.target.value)} />
                 </div>
                 <div className="field">
+                  <label htmlFor="sh-state">State / County / Region *</label>
+                  <input
+                    id="sh-state"
+                    required
+                    placeholder="Lagos State / Greater London / NY"
+                    value={stateRegion}
+                    onChange={(e) => setStateRegion(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-grid-2">
+                <div className="field">
                   <label htmlFor="sh-country">Country *</label>
                   <input id="sh-country" required value={country} onChange={(e) => setCountry(e.target.value)} />
                 </div>
+                <div className="field">
+                  <label htmlFor="sh-postal">Postal / ZIP Code (Optional)</label>
+                  <input
+                    id="sh-postal"
+                    placeholder="106104 / E2 7DD / 10001"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="sh-notes">Courier Delivery Notes (Optional)</label>
+                <input
+                  id="sh-notes"
+                  placeholder="Call on arrival, leave with security, etc."
+                  value={deliveryNotes}
+                  onChange={(e) => setDeliveryNotes(e.target.value)}
+                />
               </div>
 
               {error && <div className="banner-notice live">{error}</div>}
@@ -403,20 +464,38 @@ export function CheckoutModal({
 
               <div
                 style={{
-                  border: '2.5px solid var(--border)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius-sm)',
                   padding: 16,
                   textAlign: 'left',
                   fontSize: 13,
                   background: 'var(--surface-alt)',
                 }}
               >
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
-                  DISPATCHING TO:
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, marginBottom: 6, color: 'var(--ink-subtle)' }}>
+                  DISPATCHING FROM OCTION HUB TO:
                 </div>
                 <div>
-                  <strong>{order.shippingAddress?.fullName}</strong> · {order.shippingAddress?.line1},{' '}
-                  {order.shippingAddress?.city}, {order.shippingAddress?.country}
+                  <strong>{order.shippingAddress?.fullName}</strong>
+                  {order.shippingAddress?.phone && ` · ${order.shippingAddress.phone}`}
                 </div>
+                <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>
+                  {[
+                    order.shippingAddress?.line1,
+                    order.shippingAddress?.line2,
+                    order.shippingAddress?.city,
+                    order.shippingAddress?.state,
+                    order.shippingAddress?.postalCode,
+                    order.shippingAddress?.country,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                </div>
+                {order.shippingAddress?.deliveryNotes && (
+                  <div style={{ fontSize: 12, color: 'var(--ink-subtle)', marginTop: 4 }}>
+                    Note: {order.shippingAddress.deliveryNotes}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>

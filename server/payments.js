@@ -44,9 +44,71 @@ export function getPaymentConfig() {
  * - <= $450: $18 shipping + $4 handling ($22)
  * - > $450:  $35 shipping + $8 handling ($43)
  */
-export function calculateOrderTotals(hammerPriceUsd) {
+export function validateAndNormalizeShippingAddress(input) {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, error: 'Complete your shipping address to proceed to Paystack checkout.' };
+  }
+  const fullName = String(input.fullName || '').trim().slice(0, 80);
+  const phone = String(input.phone || '').trim().slice(0, 32);
+  const line1 = String(input.line1 || '').trim().slice(0, 140);
+  const line2 = String(input.line2 || '').trim().slice(0, 100);
+  const city = String(input.city || '').trim().slice(0, 60);
+  const state = String(input.state || '').trim().slice(0, 60);
+  const postalCode = String(input.postalCode || '').trim().slice(0, 24);
+  const country = String(input.country || '').trim().slice(0, 60);
+  const deliveryNotes = String(input.deliveryNotes || '').trim().slice(0, 220);
+
+  if (fullName.length < 2) return { ok: false, error: 'Enter the recipient full name.' };
+  const digitsOnly = phone.replace(/\D/g, '');
+  if (digitsOnly.length < 7) {
+    return { ok: false, error: 'Enter a valid phone / WhatsApp number (at least 7 digits) for courier delivery.' };
+  }
+  if (line1.length < 4) return { ok: false, error: 'Enter a complete street address.' };
+  if (city.length < 2) return { ok: false, error: 'Enter your delivery city.' };
+  if (state.length < 2) return { ok: false, error: 'Enter your state, county, or region.' };
+  if (country.length < 2) return { ok: false, error: 'Enter your delivery country.' };
+
+  return {
+    ok: true,
+    address: {
+      fullName,
+      phone,
+      line1,
+      line2,
+      city,
+      state,
+      postalCode,
+      country,
+      deliveryNotes,
+    },
+  };
+}
+
+export function verifyPaystackWebhookSignature(rawBody, signatureHeader) {
+  const secretKey = process.env.PAYSTACK_SECRET_KEY;
+  if (!secretKey) return { configured: false, valid: false };
+  if (!signatureHeader || typeof rawBody !== 'string') {
+    return { configured: true, valid: false };
+  }
+  const expected = crypto
+    .createHmac('sha512', secretKey)
+    .update(rawBody)
+    .digest('hex');
+  const sigBuf = Buffer.from(String(signatureHeader).trim().toLowerCase(), 'utf8');
+  const expBuf = Buffer.from(expected.toLowerCase(), 'utf8');
+  if (sigBuf.length !== expBuf.length) return { configured: true, valid: false };
+  return { configured: true, valid: crypto.timingSafeEqual(sigBuf, expBuf) };
+}
+
+export function calculateOrderTotals(hammerPriceUsd, options = {}) {
   const finalPrice = Math.round(Number(hammerPriceUsd));
-  const commissionUsd = Math.round(finalPrice * COMMISSION_RATE);
+  const rate = Number.isFinite(Number(options.commissionRate))
+    ? Number(options.commissionRate)
+    : COMMISSION_RATE;
+  const ngnRate = Number.isFinite(Number(options.ngnRate))
+    ? Number(options.ngnRate)
+    : DEFAULT_NGN_RATE;
+  const commissionUsd = Math.round(finalPrice * rate);
   const sellerPayoutUsd = finalPrice - commissionUsd;
 
   let actualShippingUsd = 35;
@@ -62,7 +124,7 @@ export function calculateOrderTotals(hammerPriceUsd) {
   const buyerShippingUsd = actualShippingUsd + handlingFeeUsd;
   const totalUsd = finalPrice + buyerShippingUsd;
   const platformRevenueUsd = commissionUsd + handlingFeeUsd;
-  const totalNgn = Math.round(totalUsd * DEFAULT_NGN_RATE);
+  const totalNgn = Math.round(totalUsd * ngnRate);
 
   return {
     subtotalUsd: finalPrice,
@@ -74,7 +136,7 @@ export function calculateOrderTotals(hammerPriceUsd) {
     platformRevenueUsd,
     totalUsd,
     totalNgn,
-    ngnRate: DEFAULT_NGN_RATE,
+    ngnRate,
   };
 }
 
@@ -202,6 +264,10 @@ export async function initPaystackCheckout({ order, lot, user, originUrl }) {
         buyerPaddle: user.paddle,
         sellerPayoutUsd: order.sellerPayoutUsd,
         commissionUsd: order.commissionUsd,
+        recipientName: order.shippingAddress?.fullName || user.name,
+        recipientPhone: order.shippingAddress?.phone || '',
+        shippingCity: order.shippingAddress?.city || '',
+        shippingCountry: order.shippingAddress?.country || '',
       },
     }),
   });

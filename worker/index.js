@@ -240,9 +240,62 @@ function sanitizeLotForClient(lot, collectorId = '') {
   };
 }
 
-function calculateOrderTotals(hammerPriceUsd, ngnRate = 1600) {
+function validateAndNormalizeShippingAddress(input) {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, error: 'Complete your shipping address to proceed to Paystack checkout.' };
+  }
+  const fullName = String(input.fullName || '').trim().slice(0, 80);
+  const phone = String(input.phone || '').trim().slice(0, 32);
+  const line1 = String(input.line1 || '').trim().slice(0, 140);
+  const line2 = String(input.line2 || '').trim().slice(0, 100);
+  const city = String(input.city || '').trim().slice(0, 60);
+  const state = String(input.state || '').trim().slice(0, 60);
+  const postalCode = String(input.postalCode || '').trim().slice(0, 24);
+  const country = String(input.country || '').trim().slice(0, 60);
+  const deliveryNotes = String(input.deliveryNotes || '').trim().slice(0, 220);
+
+  if (fullName.length < 2) return { ok: false, error: 'Enter the recipient full name.' };
+  const digitsOnly = phone.replace(/\D/g, '');
+  if (digitsOnly.length < 7) {
+    return { ok: false, error: 'Enter a valid phone / WhatsApp number (at least 7 digits) for courier delivery.' };
+  }
+  if (line1.length < 4) return { ok: false, error: 'Enter a complete street address.' };
+  if (city.length < 2) return { ok: false, error: 'Enter your delivery city.' };
+  if (state.length < 2) return { ok: false, error: 'Enter your state, county, or region.' };
+  if (country.length < 2) return { ok: false, error: 'Enter your delivery country.' };
+
+  return {
+    ok: true,
+    address: { fullName, phone, line1, line2, city, state, postalCode, country, deliveryNotes },
+  };
+}
+
+async function verifyPaystackSignature(rawBody, signatureHeader, secretKey) {
+  if (!secretKey) return { configured: false, valid: false };
+  if (!signatureHeader || typeof rawBody !== 'string') return { configured: true, valid: false };
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secretKey),
+    { name: 'HMAC', hash: 'SHA-512' },
+    false,
+    ['sign']
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(rawBody));
+  const expected = Array.from(new Uint8Array(mac))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const provided = String(signatureHeader).trim().toLowerCase();
+  if (provided.length !== expected.length) return { configured: true, valid: false };
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+  }
+  return { configured: true, valid: diff === 0 };
+}
+
+function calculateOrderTotals(hammerPriceUsd, ngnRate = 1600, commissionRate = COMMISSION_RATE) {
   const finalPrice = Math.round(Number(hammerPriceUsd));
-  const commissionUsd = Math.round(finalPrice * COMMISSION_RATE);
+  const commissionUsd = Math.round(finalPrice * commissionRate);
   const sellerPayoutUsd = finalPrice - commissionUsd;
 
   let actualShippingUsd = 35;
@@ -995,14 +1048,70 @@ export class OctionHub extends DurableObject {
     }
   }
 
+  finalizeOrderPayment(order, lot, { reference, channel, mode = 'live', verifiedVia = 'callback' }) {
+    if (order.status === 'paid') return { alreadyPaid: true, order, lot };
+    const db = this.getDb();
+    const now = Date.now();
+    order.status = 'paid';
+    order.deliveryStage = 'paid';
+    order.provider = 'paystack';
+    order.mode = mode;
+    order.reference = reference || order.reference;
+    order.paymentChannel = String(channel || 'Paystack Card / Transfer');
+    order.verifiedVia = verifiedVia;
+    order.paidAt = now;
+    if (!Array.isArray(order.messages)) order.messages = [];
+    order.messages.push({
+      id: `om-${crypto.randomUUID().slice(0, 8)}`,
+      senderId: 'system',
+      senderName: 'Oction Logistics Hub',
+      senderRole: 'admin',
+      text: `Payment verified (PAYSTACK via ${verifiedVia}). Seller (${order.sellerName}) notified to ship to Oction Hub: ${order.hubAddress}.`,
+      timestamp: now,
+    });
+
+    if (lot) {
+      lot.paymentStatus = 'paid';
+      lot.paymentProvider = 'paystack';
+      lot.paymentReference = order.reference;
+      lot.paidAt = now;
+    }
+
+    const buyer = db.users.find((u) => u.id === order.buyerId);
+    const activityEntry = {
+      id: `act-${crypto.randomUUID().slice(0, 8)}`,
+      type: 'settled',
+      lotId: order.lotId,
+      lotNumber: order.lotNumber,
+      lotTitle: order.lotTitle,
+      paddle: buyer?.paddle || order.buyerPaddle || '#000',
+      bidderName: buyer?.name || order.buyerName,
+      amount: order.totalUsd,
+      message: `VERIFIED PAID (PAYSTACK) · ${order.lotNumber} locked by ${buyer?.name || order.buyerName}`,
+      timestamp: now,
+    };
+    this.pushActivity(activityEntry);
+    this.saveState();
+    if (lot) {
+      this.broadcast('order_paid', {
+        orderId: order.id,
+        lot: sanitizeLotForClient(lot),
+        buyerId: order.buyerId,
+        activity: activityEntry,
+      });
+    }
+    this.broadcast('order_updated', { order });
+    return { alreadyPaid: false, order, lot };
+  }
+
   ensurePendingOrderForWonLot(lot, buyerId) {
     const db = this.getDb();
     const existing = db.orders.find((o) => o.lotId === lot.id && o.buyerId === buyerId);
     if (existing) return existing;
 
     const buyer = db.users.find((u) => u.id === buyerId);
-    const ngnRate = Number(this.env?.NGN_EXCHANGE_RATE || 1600);
-    const totals = calculateOrderTotals(lot.currentBid, ngnRate);
+    const cfg = this.getPaymentConfig();
+    const totals = calculateOrderTotals(lot.currentBid, cfg.ngnRate, cfg.commissionRate);
     const order = {
       id: `ord-${crypto.randomUUID().slice(0, 8)}`,
       lotId: lot.id,
@@ -1677,6 +1786,71 @@ export class OctionHub extends DurableObject {
       }
     }
 
+    // ---- SIGNED PAYSTACK WEBHOOK ----
+    if (pathname === '/api/webhooks/paystack') {
+      if (method === 'GET') {
+        return jsonResp({
+          ok: true,
+          provider: 'paystack',
+          configured: Boolean(this.env?.PAYSTACK_SECRET_KEY),
+          signatureAlgorithm: 'HMAC-SHA512',
+          header: 'x-paystack-signature',
+        });
+      }
+      if (method === 'POST') {
+        const rawBody = await request.text();
+        const sigHeader = request.headers.get('x-paystack-signature') || '';
+        const check = await verifyPaystackSignature(rawBody, sigHeader, this.env?.PAYSTACK_SECRET_KEY);
+        if (!check.configured) {
+          return jsonResp({ error: 'PAYSTACK_SECRET_KEY is not configured on the Worker.' }, 503);
+        }
+        if (!check.valid) {
+          return jsonResp({ error: 'Invalid Paystack webhook signature.' }, 401);
+        }
+        let payload;
+        try {
+          payload = JSON.parse(rawBody);
+        } catch {
+          return jsonResp({ error: 'Invalid JSON payload.' }, 400);
+        }
+        const event = payload?.event;
+        const data = payload?.data || {};
+        if (event !== 'charge.success') {
+          return jsonResp({ received: true, ignored: event || 'unknown' });
+        }
+        const orderId = data.metadata?.orderId;
+        const ref = data.reference;
+        const order = db.orders.find(
+          (o) => (orderId && o.id === orderId) || (ref && o.reference === ref)
+        );
+        if (!order) {
+          return jsonResp({ received: true, matched: false });
+        }
+        const currency = String(data.currency || 'NGN').toUpperCase();
+        const expectedMinor = currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
+        const paidMinor = Number(data.amount || 0);
+        if (!Number.isFinite(paidMinor) || paidMinor + 100 < expectedMinor) {
+          return jsonResp({ error: 'Webhook amount is lower than order total.' }, 400);
+        }
+        const lot = db.lots.find((l) => l.id === order.lotId);
+        const channelText = data.channel
+          ? `Paystack ${String(data.channel).toUpperCase()}${data.authorization?.last4 ? ` •••• ${data.authorization.last4}` : ''}`
+          : 'Paystack Live Webhook';
+        const result = this.finalizeOrderPayment(order, lot, {
+          reference: ref || order.reference,
+          channel: channelText,
+          mode: 'live',
+          verifiedVia: 'webhook',
+        });
+        return jsonResp({
+          received: true,
+          matched: true,
+          alreadyPaid: result.alreadyPaid,
+          orderId: order.id,
+        });
+      }
+    }
+
     // ---- ORDERS & PAYSTACK CHECKOUT ----
     if (method === 'GET' && pathname === '/api/orders') {
       if (!user) return jsonResp({ error: 'Sign in required.' }, 401);
@@ -1708,15 +1882,18 @@ export class OctionHub extends DurableObject {
       const order = this.ensurePendingOrderForWonLot(lot, user.id);
       if (order.status === 'paid') return jsonResp({ error: 'This drop has already been paid for.' }, 400);
 
-      if (body.shippingAddress && typeof body.shippingAddress === 'object') {
-        order.shippingAddress = {
-          fullName: String(body.shippingAddress.fullName || user.name).trim(),
-          line1: String(body.shippingAddress.line1 || '').trim(),
-          city: String(body.shippingAddress.city || user.city).trim(),
-          country: String(body.shippingAddress.country || '').trim(),
-          phone: String(body.shippingAddress.phone || '').trim(),
-        };
+      const validatedAddress = validateAndNormalizeShippingAddress(body.shippingAddress);
+      if (!validatedAddress.ok) {
+        return jsonResp({ error: validatedAddress.error }, 400);
       }
+      order.shippingAddress = validatedAddress.address;
+      user.savedShippingAddress = validatedAddress.address;
+
+      // Refresh order NGN/commission using active platform settings while unpaid
+      const cfg = this.getPaymentConfig();
+      const refreshed = calculateOrderTotals(lot.currentBid, cfg.ngnRate, cfg.commissionRate);
+      Object.assign(order, refreshed);
+      order.hubAddress = cfg.hubAddress;
 
       const secretKey = this.env?.PAYSTACK_SECRET_KEY;
       const currency = String(this.env?.PAYSTACK_CURRENCY || 'NGN').toUpperCase();
@@ -1744,7 +1921,16 @@ export class OctionHub extends DurableObject {
             currency,
             reference,
             callback_url: `${url.origin}/?payment=success&provider=paystack&orderId=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(reference)}`,
-            metadata: { orderId: order.id, lotId: lot.id, certificateId: lot.certificateId },
+            metadata: {
+              orderId: order.id,
+              lotId: lot.id,
+              lotNumber: lot.lotNumber,
+              certificateId: lot.certificateId,
+              recipientName: order.shippingAddress.fullName,
+              recipientPhone: order.shippingAddress.phone,
+              shippingCity: order.shippingAddress.city,
+              shippingCountry: order.shippingAddress.country,
+            },
           }),
         });
         const pData = await pRes.json();
@@ -1795,47 +1981,11 @@ export class OctionHub extends DurableObject {
           }
         }
 
-        const now = Date.now();
-        order.status = 'paid';
-        order.deliveryStage = 'paid';
-        order.provider = 'paystack';
-        order.reference = ref;
-        order.paymentChannel = String(body.channel || 'Paystack Card / Transfer');
-        order.paidAt = now;
-        if (!Array.isArray(order.messages)) order.messages = [];
-        order.messages.push({
-          id: `om-${crypto.randomUUID().slice(0, 8)}`,
-          senderId: 'system',
-          senderName: 'Oction Logistics Hub',
-          senderRole: 'admin',
-          text: `Payment verified (PAYSTACK). Seller (${order.sellerName}) notified to ship to Oction Hub: ${order.hubAddress}.`,
-          timestamp: now,
-        });
-
-        lot.paymentStatus = 'paid';
-        lot.paymentProvider = 'paystack';
-        lot.paymentReference = order.reference;
-        lot.paidAt = now;
-
-        const activityEntry = {
-          id: `act-${crypto.randomUUID().slice(0, 8)}`,
-          type: 'settled',
-          lotId: lot.id,
-          lotNumber: lot.lotNumber,
-          lotTitle: lot.title,
-          paddle: user.paddle,
-          bidderName: user.name,
-          amount: order.totalUsd,
-          message: `VERIFIED PAID (PAYSTACK) · ${lot.lotNumber} locked by ${user.name}`,
-          timestamp: now,
-        };
-        this.pushActivity(activityEntry);
-        this.saveState();
-        this.broadcast('order_paid', {
-          orderId: order.id,
-          lot: sanitizeLotForClient(lot),
-          buyerId: user.id,
-          activity: activityEntry,
+        this.finalizeOrderPayment(order, lot, {
+          reference: ref,
+          channel: String(body.channel || 'Paystack Card / Transfer'),
+          mode: this.env?.PAYSTACK_SECRET_KEY ? 'live' : 'sandbox',
+          verifiedVia: 'callback',
         });
         return jsonResp({ order, lot: sanitizeLotForClient(lot, user.id) });
       }
