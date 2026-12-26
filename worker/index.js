@@ -2502,7 +2502,7 @@ export class OctionHub extends DurableObject {
   }
 }
 
-const ASSET_REF = 'c1c800cabf17d20883d4bd3df8cfe096a4aac656';
+const ASSET_REF = '0469f747444ed6e08edc8cfcf127820a6e30127d';
 const ASSET_ORIGINS = [
   `https://cdn.jsdelivr.net/gh/ckopop/raw1-auction@${ASSET_REF}/edge-dist`,
   `https://raw.githubusercontent.com/ckopop/raw1-auction/${ASSET_REF}/edge-dist`,
