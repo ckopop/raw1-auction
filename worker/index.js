@@ -1400,9 +1400,20 @@ export class OctionHub extends DurableObject {
     const method = request.method.toUpperCase();
     const isHttps = url.protocol === 'https:';
 
-    // Serve uploaded images stored in SQLite
+    // Serve uploaded images from Cloudflare R2 (when bound) with seamless SQLite fallback
     if (method === 'GET' && pathname.startsWith('/uploads/')) {
       const id = decodeURIComponent(pathname.slice('/uploads/'.length));
+      if (this.env?.UPLOADS_BUCKET) {
+        const obj = await this.env.UPLOADS_BUCKET.get(id);
+        if (obj) {
+          const headers = new Headers();
+          obj.writeHttpMetadata(headers);
+          if (!headers.has('Content-Type')) headers.set('Content-Type', 'image/webp');
+          headers.set('ETag', obj.httpEtag);
+          headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+          return new Response(obj.body, { headers });
+        }
+      }
       const row = this.ctx.storage.sql
         .exec('SELECT content_type, data FROM uploads WHERE id = ?', id)
         .toArray()[0];
@@ -1722,19 +1733,30 @@ export class OctionHub extends DurableObject {
         const fd = await request.formData();
         for (const [k, v] of fd.entries()) {
           if (v instanceof File && v.size > 0 && savedImages.length < 5) {
-            if (v.size > 4 * 1024 * 1024) {
-              return jsonResp({ error: 'Each uploaded photo must be 4 MB or smaller.' }, 400);
+            const maxSize = this.env?.UPLOADS_BUCKET ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
+            if (v.size > maxSize) {
+              return jsonResp({ error: `Each uploaded photo must be ${Math.round(maxSize / (1024 * 1024))} MB or smaller.` }, 400);
             }
-            const ext = (v.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
-            const id = `piece-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${ext || 'png'}`;
+            const ext = (v.name.split('.').pop() || 'webp').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const id = `piece-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${ext || 'webp'}`;
             const bytes = new Uint8Array(await v.arrayBuffer());
-            this.ctx.storage.sql.exec(
-              'INSERT INTO uploads (id, content_type, data, created_at) VALUES (?, ?, ?, ?)',
-              id,
-              v.type || 'image/png',
-              bytes,
-              Date.now()
-            );
+            const mime = v.type || 'image/webp';
+            if (this.env?.UPLOADS_BUCKET) {
+              await this.env.UPLOADS_BUCKET.put(id, bytes, {
+                httpMetadata: {
+                  contentType: mime,
+                  cacheControl: 'public, max-age=31536000, immutable',
+                },
+              });
+            } else {
+              this.ctx.storage.sql.exec(
+                'INSERT INTO uploads (id, content_type, data, created_at) VALUES (?, ?, ?, ?)',
+                id,
+                mime,
+                bytes,
+                Date.now()
+              );
+            }
             savedImages.push(`/uploads/${id}`);
           } else if (typeof v === 'string') {
             body[k] = v;
@@ -2239,6 +2261,7 @@ export class OctionHub extends DurableObject {
             paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
           },
           emailLive: Boolean(this.env?.RESEND_API_KEY),
+          storageMode: this.env?.UPLOADS_BUCKET ? 'r2' : 'sqlite',
           emailLog: (db.emailLog || []).slice(0, 25),
           users: db.users.map(sanitizeUser),
           orders: db.orders.map((o) => {

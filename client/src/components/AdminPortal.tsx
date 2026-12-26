@@ -1339,6 +1339,19 @@ export function AdminPortal({
                   )}
                 </div>
 
+                {/* Cloudflare R2 Photo Storage Status */}
+                <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="metric-label" style={{ margin: 0 }}>CLOUDFLARE R2 PHOTO STORAGE</div>
+                    <span className={`status-pill ${data.storageMode === 'r2' ? 'emerald' : 'neutral'}`}>
+                      {data.storageMode === 'r2' ? 'R2 BUCKET ACTIVE' : 'SQLITE + WEBP COMPRESSION (R2 READY)'}
+                    </span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    All seller photos are automatically compressed to crisp WebP before upload. To switch storage to unlimited Cloudflare R2 (10 GB/month free), enable R2 in Cloudflare Dashboard, create bucket <code>oction-uploads</code>, and bind it as <code>UPLOADS_BUCKET</code> on Worker <code>oction</code>.
+                  </p>
+                </div>
+
                 <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div className="metric-label">FLOOR CONTROLS & TESTING</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>

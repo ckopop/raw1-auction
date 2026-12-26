@@ -234,6 +234,7 @@ export interface AdminOverview {
   };
   settings?: AdminSettings;
   emailLive?: boolean;
+  storageMode?: 'r2' | 'sqlite';
   emailLog?: EmailLogItem[];
   users: UserAccount[];
   orders: OrderRecord[];

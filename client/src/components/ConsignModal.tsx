@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Flame, ImagePlus, Upload, X } from 'lucide-react';
 import type { CollectorProfile } from '../types';
+import { compressDropImages, formatBytes } from '../utils/imageCompress';
 
 interface ConsignModalProps {
   categories: string[];
@@ -27,6 +28,8 @@ export function ConsignModal({
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([PRESET_PLATES[0].url]);
   const [selectedPreset, setSelectedPreset] = useState<string>(PRESET_PLATES[0].url);
+  const [compressing, setCompressing] = useState(false);
+  const [compressionNote, setCompressionNote] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [creator, setCreator] = useState('');
@@ -50,11 +53,25 @@ export function ConsignModal({
   const estCommission = Math.round(numericStart * 0.10);
   const estNetPayout = numericStart - estCommission;
 
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files || []).slice(0, 5);
-    if (files.length === 0) return;
-    setImageFiles(files);
-    setPreviewUrls(files.map((f) => URL.createObjectURL(f)));
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const rawFiles = Array.from(e.target.files || []).slice(0, 5);
+    if (rawFiles.length === 0) return;
+    setCompressing(true);
+    setCompressionNote(null);
+    try {
+      const { files, originalTotal, compressedTotal } = await compressDropImages(rawFiles);
+      setImageFiles(files);
+      setPreviewUrls(files.map((f) => URL.createObjectURL(f)));
+      if (compressedTotal < originalTotal) {
+        setCompressionNote(
+          `Optimized for fast upload: ${formatBytes(originalTotal)} → ${formatBytes(compressedTotal)}`
+        );
+      } else {
+        setCompressionNote(`Total upload size: ${formatBytes(compressedTotal)}`);
+      }
+    } finally {
+      setCompressing(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -149,13 +166,17 @@ export function ConsignModal({
                 <div style={{ fontWeight: 800, fontSize: 14, display: 'flex', alignItems: 'center', gap: 7, textTransform: 'uppercase' }}>
                   <Upload size={15} color="#ff3b1f" />
                   <span>
-                    {imageFiles.length > 0
-                      ? `${imageFiles.length} Photo${imageFiles.length > 1 ? 's' : ''} Selected (Up to 5)`
-                      : 'Upload Multiple Photos of Your 1/1 Piece (Up to 5)'}
+                    {compressing
+                      ? 'Optimizing Photos for Fast Upload…'
+                      : imageFiles.length > 0
+                        ? `${imageFiles.length} Photo${imageFiles.length > 1 ? 's' : ''} Ready (Up to 5)`
+                        : 'Upload Multiple Photos of Your 1/1 Piece (Up to 5)'}
                   </span>
                 </div>
-                <p style={{ margin: '4px 0 10px', fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                  Select 1–5 angles (PNG, JPG or WebP up to 10 MB) — or click a studio plate below to test right now.
+                <p style={{ margin: '4px 0 10px', fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 500 }}>
+                  {compressionNote
+                    ? compressionNote
+                    : 'Auto-compresses phone photos to crisp WebP for fast uploads — or pick a studio plate below.'}
                 </p>
                 <div
                   style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
