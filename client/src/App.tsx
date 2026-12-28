@@ -920,7 +920,6 @@ export function App() {
           user={user}
           onUpdateProfile={handleUpdateProfile}
           onLogout={handleLogout}
-          onResetDemo={handleResetDemo}
           onClose={() => setShowProfile(false)}
         />
       )}

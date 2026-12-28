@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BadgeCheck, Building2, LogOut, RotateCcw, UserCheck, X } from 'lucide-react';
+import { BadgeCheck, Building2, LogOut, UserCheck, X } from 'lucide-react';
 import type { SellerPayoutDetails, UserAccount } from '../types';
 
 interface ProfileModalProps {
@@ -11,7 +11,6 @@ interface ProfileModalProps {
     payoutDetails?: SellerPayoutDetails;
   }) => Promise<void>;
   onLogout: () => Promise<void>;
-  onResetDemo: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -19,7 +18,6 @@ export function ProfileModal({
   user,
   onUpdateProfile,
   onLogout,
-  onResetDemo,
   onClose,
 }: ProfileModalProps) {
   const [name, setName] = useState(user.name);
@@ -35,7 +33,6 @@ export function ProfileModal({
   );
   const [instagramHandle, setInstagramHandle] = useState(user.payoutDetails?.instagramHandle || '');
   const [saving, setSaving] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSave(e: React.FormEvent) {
@@ -73,16 +70,6 @@ export function ProfileModal({
   async function handleLogoutClick() {
     await onLogout();
     onClose();
-  }
-
-  async function handleReset() {
-    setResetting(true);
-    try {
-      await onResetDemo();
-      onClose();
-    } finally {
-      setResetting(false);
-    }
   }
 
   return (
@@ -236,18 +223,7 @@ export function ProfileModal({
 
             {error && <div className="banner-notice live">{error}</div>}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8 }}>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={resetting}
-                onClick={handleReset}
-                title="Reset all 8 street drops and timers"
-              >
-                <RotateCcw size={14} />
-                <span>{resetting ? 'Resetting…' : 'Reset Demo Floor'}</span>
-              </button>
-
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: 8 }}>
               <button type="submit" className="btn-primary" disabled={saving}>
                 <UserCheck size={15} />
                 <span>{saving ? 'Saving…' : 'Save Profile'}</span>

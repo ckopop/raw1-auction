@@ -92,7 +92,7 @@ export function AdminPortal({
   const [notice, setNotice] = useState<string | null>(null);
 
   // Admin Login Gate state
-  const [loginEmail, setLoginEmail] = useState('okeke@oction.club');
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -220,19 +220,6 @@ export function AdminPortal({
     }
   }
 
-  async function handleDemoAdminSignIn() {
-    setError(null);
-    setAuthLoading(true);
-    try {
-      const res = await loginAccount({ email: 'okeke@oction.club', password: 'octiondemo' });
-      await onAuthenticated(res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo admin sign-in failed.');
-    } finally {
-      setAuthLoading(false);
-    }
-  }
-
   // ---- Admin Gate when not signed in as Admin ----
   if (!isAdmin) {
     return (
@@ -265,6 +252,7 @@ export function AdminPortal({
                 id="adm-email"
                 type="email"
                 required
+                placeholder="you@oction.club"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
               />
@@ -286,16 +274,6 @@ export function AdminPortal({
             <button type="submit" className="btn-primary" disabled={authLoading} style={{ width: '100%' }}>
               <Shield size={14} />
               <span>{authLoading ? 'Verifying…' : 'Enter Admin Portal'}</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={authLoading}
-              onClick={handleDemoAdminSignIn}
-              style={{ width: '100%' }}
-            >
-              <span>Quick Sign In · Demo Founder (@okeke.raw)</span>
             </button>
           </form>
         </div>

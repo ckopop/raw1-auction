@@ -38,27 +38,40 @@ export function ConsignModal({
   const [compressing, setCompressing] = useState(false);
   const [compressionNote, setCompressionNote] = useState<string | null>(null);
 
+  const mult =
+    currency === 'NGN'
+      ? rates.ngnRate
+      : currency === 'GBP'
+        ? rates.gbpRate
+        : currency === 'EUR'
+          ? rates.eurRate
+          : 1;
+  const currencySymbol =
+    currency === 'NGN' ? '₦' : currency === 'GBP' ? '£' : currency === 'EUR' ? '€' : '$';
+  const defaultStartLocal = currency === 'NGN' ? '150000' : String(Math.round(100 * mult));
+
   const [title, setTitle] = useState('');
   const [creator, setCreator] = useState('');
   const [category, setCategory] = useState(categories[0] || 'Customs & Garms');
-  const [origin, setOrigin] = useState(collector.city || 'East London');
+  const [origin, setOrigin] = useState(collector.city || 'Lagos');
   const [year, setYear] = useState('2026');
-  const [edition, setEdition] = useState('1 OF 1 — NO COPIES');
+  const [edition] = useState('1 OF 1 — NO COPIES');
   const [materials, setMaterials] = useState('');
   const [dimensions, setDimensions] = useState('');
   const [condition, setCondition] = useState('DS / Fresh Off Studio Wall');
   const [description, setDescription] = useState('');
   const [provenanceNote, setProvenanceNote] = useState('');
-  const [startingPrice, setStartingPrice] = useState('500');
+  const [startingPrice, setStartingPrice] = useState(defaultStartLocal);
   const [reservePrice, setReservePrice] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState('4320');
+  const [durationMinutes, setDurationMinutes] = useState('1440');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const numericStart = Math.max(0, Math.round(Number(startingPrice) || 0));
-  const estCommission = Math.round(numericStart * 0.10);
-  const estNetPayout = numericStart - estCommission;
+  const enteredStart = Math.max(0, Number(startingPrice) || 0);
+  const canonicalStartUsd = Math.max(50, Math.round(enteredStart / mult));
+  const estCommission = Math.round(canonicalStartUsd * 0.10);
+  const estNetPayout = canonicalStartUsd - estCommission;
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const rawFiles = Array.from(e.target.files || []).slice(0, 5);
@@ -108,8 +121,13 @@ export function ConsignModal({
     fd.append('condition', condition);
     fd.append('description', description.trim());
     fd.append('provenanceNote', provenanceNote.trim());
-    fd.append('startingPrice', startingPrice);
-    if (reservePrice.trim()) fd.append('reservePrice', reservePrice.trim());
+    fd.append('startingPrice', String(canonicalStartUsd));
+    if (reservePrice.trim()) {
+      const enteredRes = Number(reservePrice);
+      if (Number.isFinite(enteredRes) && enteredRes > 0) {
+        fd.append('reservePrice', String(Math.round(enteredRes / mult)));
+      }
+    }
     fd.append('durationMinutes', durationMinutes);
     fd.append('consignorId', collector.id);
     fd.append('consignorName', collector.name);
@@ -266,12 +284,12 @@ export function ConsignModal({
           <div className="form-grid-2">
             <div className="field">
               <label htmlFor="c-start">
-                Starting Bid (USD · ≈ {formatMoney(numericStart, currency, rates)}) *
+                Starting Bid ({currencySymbol} {currency}) *
               </label>
               <input
                 id="c-start"
                 type="number"
-                min={50}
+                min={Math.round(50 * mult)}
                 required
                 value={startingPrice}
                 onChange={(e) => setStartingPrice(e.target.value)}
@@ -325,7 +343,7 @@ export function ConsignModal({
 
               <div className="form-grid-3">
                 <div className="field">
-                  <label htmlFor="c-res">Reserve Price ($)</label>
+                  <label htmlFor="c-res">Reserve Price ({currencySymbol} {currency})</label>
                   <input
                     id="c-res"
                     type="number"

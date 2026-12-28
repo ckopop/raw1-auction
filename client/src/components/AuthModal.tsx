@@ -26,7 +26,6 @@ export function AuthModal({
   const [newPassword, setNewPassword] = useState('');
   const [resetSent, setResetSent] = useState(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
-  const [sandboxCode, setSandboxCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +39,6 @@ export function AuthModal({
           const res = await requestPasswordReset(email);
           setResetSent(true);
           setResetNotice(res.message);
-          setSandboxCode(res.sandboxCode || null);
         } else {
           const res = await confirmPasswordReset({ email, code: resetCode, newPassword });
           onAuthenticated(res.user);
@@ -56,20 +54,6 @@ export function AuthModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleQuickDemoLogin(demoEmail: string) {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await loginAccount({ email: demoEmail, password: 'octiondemo' });
-      onAuthenticated(res.user);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo login failed.');
     } finally {
       setLoading(false);
     }
@@ -147,7 +131,6 @@ export function AuthModal({
                 setTab('login');
                 setResetSent(false);
                 setResetNotice(null);
-                setSandboxCode(null);
                 setError(null);
               }}
             >
@@ -175,14 +158,7 @@ export function AuthModal({
                 {resetNotice && (
                   <div className="banner-notice emerald">
                     <Mail size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <div>
-                      <div>{resetNotice}</div>
-                      {sandboxCode && (
-                        <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, marginTop: 4 }}>
-                          SANDBOX CODE: {sandboxCode}
-                        </div>
-                      )}
-                    </div>
+                    <div>{resetNotice}</div>
                   </div>
                 )}
                 {resetSent && (
@@ -225,7 +201,6 @@ export function AuthModal({
                         setTab('reset');
                         setResetSent(false);
                         setResetNotice(null);
-                        setSandboxCode(null);
                         setError(null);
                       }}
                       style={{
@@ -310,33 +285,6 @@ export function AuthModal({
               </span>
             </button>
           </form>
-
-          {/* Instant demo accounts for testing head-to-head real accounts */}
-          <div style={{ borderTop: '2.5px dashed var(--border)', paddingTop: 14 }}>
-            <div className="metric-label" style={{ marginBottom: 8 }}>
-              INSTANT TEST ACCOUNTS (REAL SCRYPT + HTTP-ONLY COOKIE)
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={loading}
-                onClick={() => handleQuickDemoLogin('okeke@oction.club')}
-                style={{ fontSize: 11.5 }}
-              >
-                <span>Sign in as @okeke.raw (Admin + #408)</span>
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={loading}
-                onClick={() => handleQuickDemoLogin('zara@oction.club')}
-                style={{ fontSize: 11.5 }}
-              >
-                <span>Sign in as @zara.lagos (Seller + #719)</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

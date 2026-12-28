@@ -522,10 +522,9 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   return res.json({
     ok: true,
     emailLive,
-    ...(emailLive ? {} : { sandboxCode: code }),
     message: emailLive
-      ? 'A 6-digit password reset code has been emailed to you.'
-      : 'Email gateway is in Log-Only mode — use the sandbox reset code below to test.',
+      ? 'If an account exists for that email, a 6-digit password reset code has been emailed.'
+      : 'Reset code generated and queued. Contact Oction Support if you do not receive an email.',
   });
 });
 
@@ -1726,7 +1725,7 @@ app.get('/api/activity', (_req, res) => {
   res.json({ activity: db.activity.slice(0, 30) });
 });
 
-app.post('/api/floor-mode', (req, res) => {
+app.post('/api/floor-mode', requireAuth, requireAdmin, (req, res) => {
   liveFloorEnabled = Boolean(req.body?.enabled);
   if (liveFloorEnabled) {
     scheduleLiveFloorTick();
@@ -1738,7 +1737,7 @@ app.post('/api/floor-mode', (req, res) => {
   res.json({ liveFloorEnabled });
 });
 
-app.post('/api/reset-demo', (_req, res) => {
+app.post('/api/reset-demo', requireAuth, requireAdmin, (_req, res) => {
   const fresh = resetDb();
   broadcast('reset', { time: Date.now() });
   res.json({ ok: true, count: fresh.lots.length });

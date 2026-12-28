@@ -1578,10 +1578,9 @@ export class OctionHub extends DurableObject {
       return jsonResp({
         ok: true,
         emailLive,
-        ...(emailLive ? {} : { sandboxCode: code }),
         message: emailLive
-          ? 'A 6-digit password reset code has been emailed to you.'
-          : 'Email gateway is in Log-Only mode — use the sandbox reset code below to test.',
+          ? 'If an account exists for that email, a 6-digit password reset code has been emailed.'
+          : 'Reset code generated and queued. Contact Oction Support if you do not receive an email.',
       });
     }
 
@@ -1661,6 +1660,7 @@ export class OctionHub extends DurableObject {
     }
 
     if (method === 'POST' && pathname === '/api/floor-mode') {
+      if (!user || user.role !== 'admin') return jsonResp({ error: 'Admin access required.' }, 403);
       const body = await request.json().catch(() => ({}));
       this.liveFloorEnabled = Boolean(body.enabled);
       await this.scheduleNextAlarm();
@@ -1669,6 +1669,7 @@ export class OctionHub extends DurableObject {
     }
 
     if (method === 'POST' && pathname === '/api/reset-demo') {
+      if (!user || user.role !== 'admin') return jsonResp({ error: 'Admin access required.' }, 403);
       const existingUsers = db.users;
       const secret = db.sessionSecret;
       this.stateCache = {
