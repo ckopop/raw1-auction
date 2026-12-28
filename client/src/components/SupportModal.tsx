@@ -60,28 +60,24 @@ export function SupportModal({ initialMode, user, onClose }: SupportModalProps) 
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={mode === 'alerts' ? 'OCTION Drop Alerts' : 'OCTION Concierge Support'}>
       <div
-        className="modal-sheet"
-        style={{ maxWidth: 480 }}
+        className="modal-sheet narrow"
         onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={mode === 'alerts' ? 'OCTION Drop Alerts' : 'OCTION Concierge Support'}
       >
-        <div className="modal-top-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="modal-header">
+          <div>
             <span className="eyebrow">
               {mode === 'alerts' ? <Bell size={12} /> : <Mail size={12} />}
               <span>{mode === 'alerts' ? 'DROP BROADCASTS' : 'CONCIERGE SUPPORT'}</span>
             </span>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            <X size={16} />
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            <X size={18} />
           </button>
         </div>
 
-        <div style={{ padding: '18px 22px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="form-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
               type="button"
