@@ -170,8 +170,38 @@ app.get('/api/stream', (req, res) => {
   });
 });
 
-// ---- Transactional Email Engine (Resend-ready + Admin Outbox Audit Log) ----
-async function sendOctionEmail(db, { to, subject, type, headline, lines = [], ctaLabel, ctaUrl }) {
+function escapeHtmlSafe(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function stripHtmlPlain(html) {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+\n/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function formatNairaDualServer(usdAmount, ngnRate = 1600) {
+  const usd = Math.round(Number(usdAmount || 0));
+  const ngn = Math.round(usd * Number(ngnRate || 1600));
+  return `₦${ngn.toLocaleString()} ($${usd.toLocaleString()})`;
+}
+
+// ---- Transactional Email Engine (Resend-ready + Retries + Idempotency + Admin Outbox) ----
+async function sendOctionEmail(
+  db,
+  { to, subject, type, headline, lines = [], ctaLabel, ctaUrl, idempotencyKey, replyTo, unsubscribeUrl, rawHtmlLines = false }
+) {
   if (!to || !String(to).includes('@')) return { status: 'skipped' };
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM || 'OCTION™ <onboarding@resend.dev>';
@@ -181,11 +211,14 @@ async function sendOctionEmail(db, { to, subject, type, headline, lines = [], ct
     subject: String(subject || '').slice(0, 140),
     type: type || 'notice',
     status: apiKey ? 'sending' : 'logged',
+    resendId: null,
+    error: null,
+    idempotencyKey: idempotencyKey ? String(idempotencyKey).slice(0, 128) : null,
     timestamp: Date.now(),
   };
   if (!Array.isArray(db.emailLog)) db.emailLog = [];
   db.emailLog.unshift(entry);
-  if (db.emailLog.length > 40) db.emailLog.length = 40;
+  if (db.emailLog.length > 60) db.emailLog.length = 60;
 
   if (!apiKey) {
     saveDb();
@@ -193,32 +226,64 @@ async function sendOctionEmail(db, { to, subject, type, headline, lines = [], ct
   }
 
   const htmlLines = lines
-    .map((l) => `<p style="margin:0 0 12px;color:#d4d4d8;font-size:14px;line-height:1.6;">${String(l)}</p>`)
+    .map((l) => {
+      const body = rawHtmlLines ? String(l) : escapeHtmlSafe(String(l)).replace(/\n/g, '<br/>');
+      return `<p style="margin:0 0 12px;color:#d4d4d8;font-size:14px;line-height:1.6;">${body}</p>`;
+    })
     .join('');
   const ctaHtml = ctaUrl
-    ? `<p style="margin:22px 0 0;"><a href="${ctaUrl}" style="display:inline-block;background:#f4f4f5;color:#0c0c0e;text-decoration:none;font-weight:700;font-size:13px;padding:11px 20px;border-radius:6px;letter-spacing:0.04em;text-transform:uppercase;">${ctaLabel || 'Open OCTION™'}</a></p>`
+    ? `<p style="margin:22px 0 0;"><a href="${escapeHtmlSafe(ctaUrl)}" style="display:inline-block;background:#f4f4f5;color:#0c0c0e;text-decoration:none;font-weight:700;font-size:13px;padding:11px 20px;border-radius:6px;letter-spacing:0.04em;text-transform:uppercase;">${escapeHtmlSafe(ctaLabel || 'Open OCTION™')}</a></p>`
     : '';
-  const html = `<div style="background:#0c0c0e;padding:28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f4f4f5;">
-    <div style="max-width:520px;margin:0 auto;background:#141417;border:1px solid #27272a;border-radius:8px;padding:26px;">
-      <div style="font-size:11px;letter-spacing:0.14em;color:#a1a1aa;text-transform:uppercase;margin-bottom:10px;">OCTION™ · 1-OF-1 AUCTION HOUSE</div>
-      <h1 style="margin:0 0 14px;font-size:20px;line-height:1.25;color:#f4f4f5;">${headline || subject}</h1>
-      ${htmlLines}
-      ${ctaHtml}
-      <hr style="border:none;border-top:1px solid #27272a;margin:24px 0 14px;" />
-      <p style="margin:0;color:#71717a;font-size:11px;">Platform-Controlled Hub Delivery · 10% Commission · Verified 1-of-1 Provenance</p>
-    </div>
-  </div>`;
+  const unsubHtml = unsubscribeUrl
+    ? `<p style="margin:10px 0 0;color:#71717a;font-size:11px;">You received this drop alert because you opted in on OCTION™. <a href="${escapeHtmlSafe(unsubscribeUrl)}" style="color:#a1a1aa;text-decoration:underline;">Unsubscribe in 1 click</a>.</p>`
+    : '';
+  const html = `<div style="background:#0c0c0e;padding:28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f4f4f5;"><div style="max-width:520px;margin:0 auto;background:#141417;border:1px solid #27272a;border-radius:8px;padding:26px;"><div style="font-size:11px;letter-spacing:0.14em;color:#a1a1aa;text-transform:uppercase;margin-bottom:10px;">OCTION™ · 1-OF-1 AUCTION HOUSE</div><h1 style="margin:0 0 14px;font-size:20px;line-height:1.25;color:#f4f4f5;">${escapeHtmlSafe(headline || subject)}</h1>${htmlLines}${ctaHtml}<hr style="border:none;border-top:1px solid #27272a;margin:24px 0 14px;" /><p style="margin:0;color:#71717a;font-size:11px;">Platform-Controlled Hub Delivery · 10% Commission · Verified 1-of-1 Provenance</p>${unsubHtml}</div></div>`;
 
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to: [entry.to], subject: entry.subject, html }),
-    });
-    entry.status = res.ok ? 'sent' : 'failed';
-  } catch {
-    entry.status = 'failed';
+  const payload = { from, to: [entry.to], subject: entry.subject, html };
+  if (replyTo) payload.reply_to = replyTo;
+  if (unsubscribeUrl) {
+    payload.headers = {
+      'List-Unsubscribe': `<${unsubscribeUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    };
   }
+  const reqHeaders = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
+  if (entry.idempotencyKey) reqHeaders['Idempotency-Key'] = entry.idempotencyKey;
+
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: reqHeaders,
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        entry.status = 'sent';
+        entry.resendId = data?.id || null;
+        entry.error = null;
+        saveDb();
+        return entry;
+      }
+      lastError = data?.message || `HTTP ${res.status}`;
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+        const retryAfterSec = Number(res.headers.get('retry-after') || 0);
+        const waitMs = retryAfterSec > 0 ? Math.min(retryAfterSec * 1000, 4000) : 400 * Math.pow(2, attempt);
+        await new Promise((r) => setTimeout(r, waitMs));
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error';
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)));
+        continue;
+      }
+    }
+  }
+  entry.status = 'failed';
+  entry.error = String(lastError || 'Send failed').slice(0, 160);
   saveDb();
   return entry;
 }
@@ -1052,7 +1117,12 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, (req, res) => {
       paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
     },
     emailLive: Boolean(process.env.RESEND_API_KEY),
-    emailLog: (db.emailLog || []).slice(0, 25),
+    emailFrom: process.env.EMAIL_FROM || 'OCTION™ <onboarding@resend.dev>',
+    inboundWebhookSecretSet: Boolean(process.env.RESEND_WEBHOOK_SECRET),
+    emailLog: (db.emailLog || []).slice(0, 40),
+    subscribers: (db.subscribers || []).slice(0, 200),
+    broadcasts: (db.broadcasts || []).slice(0, 30),
+    supportThreads: (db.supportThreads || []).slice(0, 100),
     users: db.users.map(sanitizeUser),
     orders: db.orders.map((o) => {
       const seller = db.users.find((u) => u.id === o.sellerId);
@@ -1735,6 +1805,215 @@ app.post('/api/floor-mode', requireAuth, requireAdmin, (req, res) => {
   }
   broadcast('floor_mode', { liveFloorEnabled });
   res.json({ liveFloorEnabled });
+});
+
+// ---- Marketing Drop Alerts & Support Inbox (Local Express parity with Cloudflare Worker) ----
+app.post('/api/subscribe', async (req, res) => {
+  const db = getDb();
+  const cleanEmail = String(req.body?.email || req.user?.email || '').trim().toLowerCase();
+  const cleanName = String(req.body?.name || req.user?.name || '').trim().slice(0, 60);
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Enter a valid email address for Drop Alerts.' });
+  }
+  if (!Array.isArray(db.subscribers)) db.subscribers = [];
+  let sub = db.subscribers.find((s) => s.email === cleanEmail);
+  const now = Date.now();
+  if (sub) {
+    sub.subscribed = true;
+    sub.unsubscribedAt = null;
+    if (cleanName) sub.name = cleanName;
+  } else {
+    sub = {
+      id: `sub-${crypto.randomUUID().slice(0, 8)}`,
+      email: cleanEmail,
+      name: cleanName || cleanEmail.split('@')[0],
+      source: String(req.body?.source || 'footer_opt_in').slice(0, 40),
+      subscribed: true,
+      unsubscribeToken: crypto.randomUUID().replace(/-/g, ''),
+      createdAt: now,
+      unsubscribedAt: null,
+    };
+    db.subscribers.unshift(sub);
+  }
+  saveDb();
+  const origin = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+  sendOctionEmail(db, {
+    to: sub.email,
+    subject: 'You’re on the OCTION™ 1-of-1 Drop List',
+    type: 'drop_alerts_opt_in',
+    headline: 'Drop Alerts Confirmed',
+    lines: [`You're officially on the OCTION™ early-access list.`],
+    ctaLabel: 'View Live Floor',
+    ctaUrl: `${origin}/`,
+    unsubscribeUrl: `${origin}/api/unsubscribe?token=${encodeURIComponent(sub.unsubscribeToken)}`,
+    idempotencyKey: `sub-confirm-${sub.id}-${Math.floor(now / 60000)}`,
+  }).catch(() => {});
+  res.status(201).json({ ok: true, subscriber: { id: sub.id, email: sub.email, subscribed: true } });
+});
+
+app.get('/api/unsubscribe', (req, res) => {
+  const db = getDb();
+  const token = String(req.query?.token || '');
+  if (!Array.isArray(db.subscribers)) db.subscribers = [];
+  const sub = token ? db.subscribers.find((s) => s.unsubscribeToken === token) : null;
+  if (sub) {
+    sub.subscribed = false;
+    sub.unsubscribedAt = Date.now();
+    saveDb();
+  }
+  res.type('html').send(`<h1>${sub ? 'Unsubscribed from OCTION™ Drop Alerts' : 'Preference Updated'}</h1>`);
+});
+
+app.post('/api/support', async (req, res) => {
+  const db = getDb();
+  const fromEmail = String(req.body?.email || req.user?.email || '').trim().toLowerCase();
+  const fromName = String(req.body?.name || req.user?.name || '').trim().slice(0, 64) || 'Collector';
+  const subject = String(req.body?.subject || '').trim().slice(0, 120);
+  const message = String(req.body?.message || '').trim().slice(0, 2000);
+  const orderRef = String(req.body?.orderRef || '').trim().slice(0, 60) || null;
+  if (!fromEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) {
+    return res.status(400).json({ error: 'Enter a valid email address so Oction Support can reply.' });
+  }
+  if (subject.length < 2 || message.length < 5) {
+    return res.status(400).json({ error: 'Provide a subject and message.' });
+  }
+  if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+  const now = Date.now();
+  const thread = {
+    id: `sup-${crypto.randomUUID().slice(0, 8)}`,
+    fromEmail,
+    fromName,
+    subject,
+    status: 'open',
+    source: 'web',
+    orderRef,
+    createdAt: now,
+    updatedAt: now,
+    messages: [{ id: `sm-${crypto.randomUUID().slice(0, 8)}`, direction: 'inbound', senderName: fromName, senderEmail: fromEmail, text: message, timestamp: now }],
+  };
+  db.supportThreads.unshift(thread);
+  saveDb();
+  sendOctionEmail(db, {
+    to: fromEmail,
+    subject: `We received your message: ${subject} [${thread.id}]`,
+    type: 'support_ack',
+    headline: 'OCTION™ Support Received Your Request',
+    lines: [`Hi ${fromName}, ticket ${thread.id} is in our queue. We will reply shortly.`],
+    idempotencyKey: `support-ack-${thread.id}`,
+  }).catch(() => {});
+  res.status(201).json({ ok: true, threadId: thread.id });
+});
+
+app.post('/api/webhooks/resend-inbound', (req, res) => {
+  const db = getDb();
+  const payload = req.body || {};
+  if (payload?.type !== 'email.received') return res.json({ received: true, ignored: payload?.type || 'unknown' });
+  const data = payload.data || {};
+  const rawFrom = Array.isArray(data.from) ? data.from[0] : String(data.from || '');
+  const emailMatch = rawFrom.match(/<([^>]+)>/);
+  const fromEmail = (emailMatch ? emailMatch[1] : rawFrom).trim().toLowerCase() || 'unknown@sender.invalid';
+  const fromName = (emailMatch ? rawFrom.replace(/<[^>]+>/, '').replace(/"/g, '').trim() : fromEmail.split('@')[0]) || 'Collector';
+  const subject = String(data.subject || '(No subject)').trim().slice(0, 140);
+  const textBody = (String(data.text || '').trim() || stripHtmlPlain(data.html || '') || '(Empty message body)').slice(0, 4000);
+  if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+  const now = Date.now();
+  const thread = {
+    id: `sup-${crypto.randomUUID().slice(0, 8)}`,
+    fromEmail,
+    fromName,
+    subject,
+    status: 'open',
+    source: 'email',
+    orderRef: null,
+    createdAt: now,
+    updatedAt: now,
+    messages: [{ id: `sm-${crypto.randomUUID().slice(0, 8)}`, direction: 'inbound', senderName: fromName, senderEmail: fromEmail, text: textBody, timestamp: now }],
+  };
+  db.supportThreads.unshift(thread);
+  saveDb();
+  res.json({ received: true, threadId: thread.id });
+});
+
+app.post('/api/admin/broadcasts', requireAuth, requireAdmin, async (req, res) => {
+  const db = getDb();
+  const subject = String(req.body?.subject || '').trim().slice(0, 140);
+  const headline = String(req.body?.headline || subject).trim().slice(0, 140);
+  const message = String(req.body?.message || '').trim().slice(0, 3000);
+  const testOnly = Boolean(req.body?.testOnly);
+  const lotId = req.body?.lotId ? String(req.body.lotId).trim() : null;
+  if (subject.length < 3 || message.length < 5) return res.status(400).json({ error: 'Provide a subject and message.' });
+  const origin = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+  const featuredLot = lotId ? db.lots.find((l) => l.id === lotId) : null;
+  const recipients = testOnly
+    ? [{ id: req.user.id, email: req.user.email, name: req.user.name, unsubscribeToken: 'test-preview' }]
+    : (db.subscribers || []).filter((s) => s.subscribed !== false);
+  if (recipients.length === 0) return res.status(400).json({ error: 'No active opted-in subscribers yet.' });
+  const broadcastId = `brd-${crypto.randomUUID().slice(0, 8)}`;
+  const lines = message.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (featuredLot) lines.push(`Featured Drop: ${featuredLot.lotNumber} · ${featuredLot.title} — ${formatNairaDualServer(featuredLot.currentBid, db.settings?.ngnRate || 1600)}`);
+  let sentCount = 0;
+  let failedCount = 0;
+  for (const rec of recipients) {
+    const out = await sendOctionEmail(db, {
+      to: rec.email,
+      subject: testOnly ? `[TEST] ${subject}` : subject,
+      type: testOnly ? 'broadcast_test' : 'drop_broadcast',
+      headline,
+      lines,
+      ctaLabel: featuredLot ? `Bid on ${featuredLot.lotNumber}` : 'Explore Live Floor',
+      ctaUrl: featuredLot ? `${origin}/drop/${encodeURIComponent(featuredLot.id)}` : `${origin}/`,
+      unsubscribeUrl: `${origin}/api/unsubscribe?token=${encodeURIComponent(rec.unsubscribeToken || 'preview')}`,
+      idempotencyKey: `broadcast-${broadcastId}-${rec.id}`,
+    });
+    if (out.status === 'sent' || out.status === 'logged') sentCount++;
+    else failedCount++;
+  }
+  if (!Array.isArray(db.broadcasts)) db.broadcasts = [];
+  const record = { id: broadcastId, subject, headline, message, dropId: featuredLot?.id || null, dropNumber: featuredLot?.lotNumber || null, recipientCount: recipients.length, sentCount, failedCount, testOnly, sentBy: req.user.name, sentAt: Date.now() };
+  db.broadcasts.unshift(record);
+  saveDb();
+  res.status(201).json({ broadcast: record, emailLive: Boolean(process.env.RESEND_API_KEY) });
+});
+
+app.delete('/api/admin/subscribers/:id', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  db.subscribers = (db.subscribers || []).filter((s) => s.id !== req.params.id);
+  saveDb();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/inbox/:id/reply', requireAuth, requireAdmin, async (req, res) => {
+  const db = getDb();
+  const thread = (db.supportThreads || []).find((t) => t.id === req.params.id);
+  if (!thread) return res.status(404).json({ error: 'Support thread not found.' });
+  const text = String(req.body?.text || '').trim().slice(0, 3000);
+  if (text.length < 2) return res.status(400).json({ error: 'Enter a reply message.' });
+  const msgId = `sm-${crypto.randomUUID().slice(0, 8)}`;
+  const emailResult = await sendOctionEmail(db, {
+    to: thread.fromEmail,
+    subject: thread.subject.toLowerCase().startsWith('re:') ? thread.subject : `Re: ${thread.subject} [${thread.id}]`,
+    type: 'support_reply',
+    headline: 'OCTION™ Support Reply',
+    lines: text.split(/\n+/).map((l) => l.trim()).filter(Boolean),
+    idempotencyKey: `support-reply-${msgId}`,
+  });
+  const msg = { id: msgId, direction: 'outbound', senderName: `${req.user.name} (Oction Support)`, senderEmail: process.env.EMAIL_FROM || 'OCTION™ <onboarding@resend.dev>', text, resendId: emailResult.resendId || null, deliveryStatus: emailResult.status, timestamp: Date.now() };
+  thread.messages.push(msg);
+  thread.updatedAt = Date.now();
+  saveDb();
+  res.status(201).json({ thread, message: msg });
+});
+
+app.patch('/api/admin/inbox/:id', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const thread = (db.supportThreads || []).find((t) => t.id === req.params.id);
+  if (!thread) return res.status(404).json({ error: 'Support thread not found.' });
+  if (req.body?.status === 'open' || req.body?.status === 'resolved') {
+    thread.status = req.body.status;
+    thread.updatedAt = Date.now();
+    saveDb();
+  }
+  res.json({ thread });
 });
 
 app.post('/api/reset-demo', requireAuth, requireAdmin, (_req, res) => {

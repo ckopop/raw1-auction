@@ -293,6 +293,69 @@ async function verifyPaystackSignature(rawBody, signatureHeader, secretKey) {
   return { configured: true, valid: diff === 0 };
 }
 
+async function verifySvixSignature(rawBody, headers, webhookSecret) {
+  if (!webhookSecret) return { configured: false, valid: false };
+  const svixId = headers.get('svix-id') || '';
+  const svixTs = headers.get('svix-timestamp') || '';
+  const svixSig = headers.get('svix-signature') || '';
+  if (!svixId || !svixTs || !svixSig) return { configured: true, valid: false };
+  const tsNum = Number(svixTs);
+  if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
+    return { configured: true, valid: false };
+  }
+  const secretRaw = webhookSecret.startsWith('whsec_') ? webhookSecret.slice(6) : webhookSecret;
+  const keyBin = atob(secretRaw);
+  const keyBytes = new Uint8Array(keyBin.length);
+  for (let i = 0; i < keyBin.length; i++) keyBytes[i] = keyBin.charCodeAt(i);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signedPayload = `${svixId}.${svixTs}.${rawBody}`;
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signedPayload));
+  let bin = '';
+  for (const b of new Uint8Array(mac)) bin += String.fromCharCode(b);
+  const expectedB64 = btoa(bin);
+  const candidates = svixSig
+    .split(/\s+/)
+    .map((part) => (part.includes(',') ? part.split(',')[1] : part))
+    .filter(Boolean);
+  for (const cand of candidates) {
+    if (timingSafeEqualStr(cand, expectedB64)) return { configured: true, valid: true };
+  }
+  return { configured: true, valid: false };
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function stripHtmlToText(html) {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+\n/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function formatNairaDual(usdAmount, ngnRate = 1600) {
+  const usd = Math.round(Number(usdAmount || 0));
+  const ngn = Math.round(usd * Number(ngnRate || 1600));
+  return `₦${ngn.toLocaleString()} ($${usd.toLocaleString()})`;
+}
+
 function calculateOrderTotals(hammerPriceUsd, ngnRate = 1600, commissionRate = COMMISSION_RATE) {
   const finalPrice = Math.round(Number(hammerPriceUsd));
   const commissionUsd = Math.round(finalPrice * commissionRate);
@@ -1060,7 +1123,19 @@ export class OctionHub extends DurableObject {
     }
   }
 
-  async sendOctionEmail({ to, subject, type, headline, lines = [], ctaLabel, ctaUrl }) {
+  async sendOctionEmail({
+    to,
+    subject,
+    type,
+    headline,
+    lines = [],
+    ctaLabel,
+    ctaUrl,
+    idempotencyKey,
+    replyTo,
+    unsubscribeUrl,
+    rawHtmlLines = false,
+  }) {
     if (!to || !String(to).includes('@')) return { status: 'skipped' };
     const db = this.getDb();
     const apiKey = this.env?.RESEND_API_KEY;
@@ -1071,11 +1146,14 @@ export class OctionHub extends DurableObject {
       subject: String(subject || '').slice(0, 140),
       type: type || 'notice',
       status: apiKey ? 'sending' : 'logged',
+      resendId: null,
+      error: null,
+      idempotencyKey: idempotencyKey ? String(idempotencyKey).slice(0, 128) : null,
       timestamp: Date.now(),
     };
     if (!Array.isArray(db.emailLog)) db.emailLog = [];
     db.emailLog.unshift(entry);
-    if (db.emailLog.length > 40) db.emailLog.length = 40;
+    if (db.emailLog.length > 60) db.emailLog.length = 60;
 
     if (!apiKey) {
       this.saveState();
@@ -1083,25 +1161,135 @@ export class OctionHub extends DurableObject {
     }
 
     const htmlLines = lines
-      .map((l) => `<p style="margin:0 0 12px;color:#d4d4d8;font-size:14px;line-height:1.6;">${String(l)}</p>`)
+      .map((l) => {
+        const body = rawHtmlLines ? String(l) : escapeHtml(String(l)).replace(/\n/g, '<br/>');
+        return `<p style="margin:0 0 12px;color:#d4d4d8;font-size:14px;line-height:1.6;">${body}</p>`;
+      })
       .join('');
     const ctaHtml = ctaUrl
-      ? `<p style="margin:22px 0 0;"><a href="${ctaUrl}" style="display:inline-block;background:#f4f4f5;color:#0c0c0e;text-decoration:none;font-weight:700;font-size:13px;padding:11px 20px;border-radius:6px;letter-spacing:0.04em;text-transform:uppercase;">${ctaLabel || 'Open OCTION™'}</a></p>`
+      ? `<p style="margin:22px 0 0;"><a href="${escapeHtml(ctaUrl)}" style="display:inline-block;background:#f4f4f5;color:#0c0c0e;text-decoration:none;font-weight:700;font-size:13px;padding:11px 20px;border-radius:6px;letter-spacing:0.04em;text-transform:uppercase;">${escapeHtml(ctaLabel || 'Open OCTION™')}</a></p>`
       : '';
-    const html = `<div style="background:#0c0c0e;padding:28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f4f4f5;"><div style="max-width:520px;margin:0 auto;background:#141417;border:1px solid #27272a;border-radius:8px;padding:26px;"><div style="font-size:11px;letter-spacing:0.14em;color:#a1a1aa;text-transform:uppercase;margin-bottom:10px;">OCTION™ · 1-OF-1 AUCTION HOUSE</div><h1 style="margin:0 0 14px;font-size:20px;line-height:1.25;color:#f4f4f5;">${headline || subject}</h1>${htmlLines}${ctaHtml}<hr style="border:none;border-top:1px solid #27272a;margin:24px 0 14px;" /><p style="margin:0;color:#71717a;font-size:11px;">Platform-Controlled Hub Delivery · 10% Commission · Verified 1-of-1 Provenance</p></div></div>`;
+    const unsubHtml = unsubscribeUrl
+      ? `<p style="margin:10px 0 0;color:#71717a;font-size:11px;">You received this drop alert because you opted in on OCTION™. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#a1a1aa;text-decoration:underline;">Unsubscribe in 1 click</a>.</p>`
+      : '';
+    const html = `<div style="background:#0c0c0e;padding:28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f4f4f5;"><div style="max-width:520px;margin:0 auto;background:#141417;border:1px solid #27272a;border-radius:8px;padding:26px;"><div style="font-size:11px;letter-spacing:0.14em;color:#a1a1aa;text-transform:uppercase;margin-bottom:10px;">OCTION™ · 1-OF-1 AUCTION HOUSE</div><h1 style="margin:0 0 14px;font-size:20px;line-height:1.25;color:#f4f4f5;">${escapeHtml(headline || subject)}</h1>${htmlLines}${ctaHtml}<hr style="border:none;border-top:1px solid #27272a;margin:24px 0 14px;" /><p style="margin:0;color:#71717a;font-size:11px;">Platform-Controlled Hub Delivery · 10% Commission · Verified 1-of-1 Provenance</p>${unsubHtml}</div></div>`;
 
-    try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to: [entry.to], subject: entry.subject, html }),
-      });
-      entry.status = res.ok ? 'sent' : 'failed';
-    } catch {
-      entry.status = 'failed';
+    const payload = {
+      from,
+      to: [entry.to],
+      subject: entry.subject,
+      html,
+    };
+    if (replyTo) payload.reply_to = replyTo;
+    if (unsubscribeUrl) {
+      payload.headers = {
+        'List-Unsubscribe': `<${unsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      };
     }
+
+    const reqHeaders = {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (entry.idempotencyKey) {
+      reqHeaders['Idempotency-Key'] = entry.idempotencyKey;
+    }
+
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: reqHeaders,
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          entry.status = 'sent';
+          entry.resendId = data?.id || null;
+          entry.error = null;
+          this.saveState();
+          return entry;
+        }
+        lastError = data?.message || `HTTP ${res.status}`;
+        // Retry only on 429 or 5xx, respecting Retry-After; never retry other 4xx
+        if (res.status === 429 || res.status >= 500) {
+          if (attempt < 2) {
+            const retryAfterSec = Number(res.headers.get('retry-after') || 0);
+            const waitMs = retryAfterSec > 0
+              ? Math.min(retryAfterSec * 1000, 4000)
+              : 400 * Math.pow(2, attempt);
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+        }
+        break;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Network error';
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)));
+          continue;
+        }
+      }
+    }
+
+    entry.status = 'failed';
+    entry.error = String(lastError || 'Send failed').slice(0, 160);
     this.saveState();
     return entry;
+  }
+
+  notifyOutbidUsers(lot, lastBid, outbidUserIds = []) {
+    if (!Array.isArray(outbidUserIds) || outbidUserIds.length === 0) return;
+    const db = this.getDb();
+    const cfg = this.getPaymentConfig();
+    const appOrigin = this.env?.APP_URL || 'https://oction-club.pages.dev';
+    for (const uid of outbidUserIds) {
+      const targetUser = db.users.find((u) => u.id === uid);
+      if (!targetUser?.email || targetUser.email.endsWith('@oction.club')) continue;
+      this.ctx.waitUntil(
+        this.sendOctionEmail({
+          to: targetUser.email,
+          subject: `You were outbid on ${lot.lotNumber} · ${lot.title}`,
+          type: 'outbid_alert',
+          headline: `Outbid on ${lot.lotNumber}`,
+          lines: [
+            `Hi ${targetUser.name}, another collector just placed a higher bid of ${formatNairaDual(lot.currentBid, cfg.ngnRate)} on "${lot.title}".`,
+            `Jump back into the live room before the clock runs out — 2-minute Snipe Shield is active.`,
+          ],
+          ctaLabel: 'Reclaim Your Lead',
+          ctaUrl: `${appOrigin}/drop/${encodeURIComponent(lot.id)}`,
+          idempotencyKey: `outbid-${lot.id}-${lastBid?.id || Date.now()}-${targetUser.id}`,
+        })
+      );
+    }
+  }
+
+  notifyAuctionWon(lot, order) {
+    if (!order) return;
+    const db = this.getDb();
+    const buyer = db.users.find((u) => u.id === order.buyerId);
+    if (!buyer?.email) return;
+    const cfg = this.getPaymentConfig();
+    const winHours = Number(db.settings?.paymentWindowHours || 24);
+    const appOrigin = this.env?.APP_URL || 'https://oction-club.pages.dev';
+    this.ctx.waitUntil(
+      this.sendOctionEmail({
+        to: buyer.email,
+        subject: `You Won ${order.lotNumber} — Complete Checkout within ${winHours}h`,
+        type: 'auction_won',
+        headline: `Hammer Down — ${order.lotNumber} Is Yours`,
+        lines: [
+          `Congrats ${buyer.name}! You won "${order.lotTitle}" at ${formatNairaDual(order.subtotalUsd, cfg.ngnRate)}.`,
+          `Total with Hub verification & tracked courier delivery: ${formatNairaDual(order.totalUsd, cfg.ngnRate)}.`,
+          `Complete checkout via Paystack (₦ NGN / FX) or Crypto within ${winHours} hours to lock your 1-of-1 piece.`,
+        ],
+        ctaLabel: 'Complete Checkout Now',
+        ctaUrl: `${appOrigin}/drop/${encodeURIComponent(lot.id)}`,
+        idempotencyKey: `won-${order.id}`,
+      })
+    );
   }
 
   finalizeOrderPayment(order, lot, { reference, channel, mode = 'live', verifiedVia = 'callback' }) {
@@ -1158,6 +1346,7 @@ export class OctionHub extends DurableObject {
     }
     this.broadcast('order_updated', { order });
     const appOrigin = this.env?.APP_URL || 'https://oction-club.pages.dev';
+    const cfg = this.getPaymentConfig();
     if (buyer?.email) {
       this.ctx.waitUntil(
         this.sendOctionEmail({
@@ -1166,11 +1355,12 @@ export class OctionHub extends DurableObject {
           type: 'order_paid_buyer',
           headline: `You Copped ${order.lotNumber}`,
           lines: [
-            `Your Paystack payment of $${order.totalUsd.toLocaleString()} (Ref: ${order.reference}) is confirmed.`,
+            `Your payment of ${formatNairaDual(order.totalUsd, cfg.ngnRate)} (Ref: ${order.reference}) is confirmed.`,
             `Seller (${order.sellerName}) has been instructed to ship to the Oction Verification Hub for inspection before tracked dispatch to your address.`,
           ],
           ctaLabel: 'Track Hub Delivery',
           ctaUrl: `${appOrigin}/`,
+          idempotencyKey: `paid-buyer-${order.id}`,
         })
       );
     }
@@ -1183,12 +1373,13 @@ export class OctionHub extends DurableObject {
           type: 'order_paid_seller',
           headline: `Ship ${order.lotNumber} to Oction Hub`,
           lines: [
-            `Buyer ${order.buyerName} has paid for "${order.lotTitle}" (Hammer: $${order.subtotalUsd.toLocaleString()}).`,
-            `Your 90% net payout ($${order.sellerPayoutUsd.toLocaleString()} after 10% commission) releases automatically on verified buyer delivery.`,
+            `Buyer ${order.buyerName} has paid for "${order.lotTitle}" (Hammer: ${formatNairaDual(order.subtotalUsd, cfg.ngnRate)}).`,
+            `Your 90% net payout (${formatNairaDual(order.sellerPayoutUsd, cfg.ngnRate)} after 10% commission) releases automatically on verified buyer delivery.`,
             `Ship the piece to: ${order.hubAddress}`,
           ],
           ctaLabel: 'Enter Inbound Tracking #',
           ctaUrl: `${appOrigin}/`,
+          idempotencyKey: `paid-seller-${order.id}`,
         })
       );
     }
@@ -1260,7 +1451,8 @@ export class OctionHub extends DurableObject {
 
         const winner = lot.bids.length > 0 ? lot.bids[lot.bids.length - 1] : null;
         if (lot.status === 'sold' && winner) {
-          this.ensurePendingOrderForWonLot(lot, winner.bidderId);
+          const wonOrder = this.ensurePendingOrderForWonLot(lot, winner.bidderId);
+          this.notifyAuctionWon(lot, wonOrder);
         }
 
         const activityEntry = {
@@ -1329,6 +1521,7 @@ export class OctionHub extends DurableObject {
       extended: result.extended,
       activity: activityEntry,
     });
+    this.notifyOutbidUsers(lot, lastBid, result.outbidUserIds);
     return { rival, result, activityEntry };
   }
 
@@ -1505,6 +1698,24 @@ export class OctionHub extends DurableObject {
       db.users.push(newUser);
       this.saveState();
 
+      // Non-blocking Welcome email via Resend
+      const appOrigin = this.env?.APP_URL || 'https://oction-club.pages.dev';
+      this.ctx.waitUntil(
+        this.sendOctionEmail({
+          to: newUser.email,
+          subject: `Welcome to OCTION™ · Your Paddle Tag ${newUser.paddle} is Active`,
+          type: 'welcome',
+          headline: `Welcome to the Floor, ${newUser.name}`,
+          lines: [
+            `Your collector paddle tag ${newUser.paddle} is officially live on OCTION™ — the 1-of-1 auction house for singular pieces.`,
+            `Bid in ₦ Naira, USD/GBP/EUR, or Crypto with Platform-Controlled Hub verification on every drop.`,
+          ],
+          ctaLabel: 'Explore Live Drops',
+          ctaUrl: `${appOrigin}/`,
+          idempotencyKey: `welcome-${newUser.id}`,
+        })
+      );
+
       const token = await signSessionToken(newUser, this.getSecret());
       return jsonResp(
         { user: sanitizeUser(newUser), token },
@@ -1560,7 +1771,8 @@ export class OctionHub extends DurableObject {
       const codeHash = Array.from(new Uint8Array(hashBuf))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
-      found.passwordReset = { codeHash, expiresAt: Date.now() + 15 * 60 * 1000 };
+      const resetAttemptId = crypto.randomUUID().slice(0, 12);
+      found.passwordReset = { codeHash, expiresAt: Date.now() + 15 * 60 * 1000, attemptId: resetAttemptId };
       this.saveState();
 
       await this.sendOctionEmail({
@@ -1569,10 +1781,12 @@ export class OctionHub extends DurableObject {
         type: 'password_reset',
         headline: 'Reset Your OCTION™ Password',
         lines: [
-          `Hi ${found.name}, use the 6-digit verification code below to reset your password:`,
+          `Hi ${escapeHtml(found.name)}, use the 6-digit verification code below to reset your password:`,
           `<strong style="font-size:24px;letter-spacing:0.18em;color:#ffffff;">${code}</strong>`,
           'This code expires in 15 minutes. If you did not request this, you can safely ignore this email.',
         ],
+        rawHtmlLines: true,
+        idempotencyKey: `pwd-reset-${found.id}-${resetAttemptId}`,
       });
 
       return jsonResp({
@@ -1677,6 +1891,11 @@ export class OctionHub extends DurableObject {
         sessionSecret: secret,
         users: existingUsers,
         orders: [],
+        settings: db.settings,
+        emailLog: db.emailLog || [],
+        subscribers: db.subscribers || [],
+        broadcasts: db.broadcasts || [],
+        supportThreads: db.supportThreads || [],
       };
       this.saveState();
       await this.scheduleNextAlarm();
@@ -1928,6 +2147,8 @@ export class OctionHub extends DurableObject {
             extended: result.extended,
             activity: activityEntry,
           });
+          const lastBidForEmail = result.newBids[result.newBids.length - 1];
+          this.notifyOutbidUsers(lot, lastBidForEmail, result.outbidUserIds);
         }
         return jsonResp({
           lot: sanitizeLotForClient(lot, user.id),
@@ -1997,6 +2218,259 @@ export class OctionHub extends DurableObject {
         };
         this.broadcast('reaction', payload);
         return jsonResp(payload);
+      }
+    }
+
+    // ---- MARKETING DROP ALERTS (OPT-IN SUBSCRIBE & 1-CLICK UNSUBSCRIBE) ----
+    if (method === 'POST' && pathname === '/api/subscribe') {
+      const body = await request.json().catch(() => ({}));
+      const cleanEmail = String(body.email || user?.email || '').trim().toLowerCase();
+      const cleanName = String(body.name || user?.name || '').trim().slice(0, 60);
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return jsonResp({ error: 'Enter a valid email address for Drop Alerts.' }, 400);
+      }
+      if (!Array.isArray(db.subscribers)) db.subscribers = [];
+      let sub = db.subscribers.find((s) => s.email === cleanEmail);
+      const now = Date.now();
+      if (sub) {
+        sub.subscribed = true;
+        sub.unsubscribedAt = null;
+        if (cleanName) sub.name = cleanName;
+        if (!sub.unsubscribeToken) sub.unsubscribeToken = crypto.randomUUID().replace(/-/g, '');
+      } else {
+        sub = {
+          id: `sub-${crypto.randomUUID().slice(0, 8)}`,
+          email: cleanEmail,
+          name: cleanName || cleanEmail.split('@')[0],
+          source: String(body.source || 'footer_opt_in').slice(0, 40),
+          subscribed: true,
+          unsubscribeToken: crypto.randomUUID().replace(/-/g, ''),
+          createdAt: now,
+          unsubscribedAt: null,
+        };
+        db.subscribers.unshift(sub);
+      }
+      this.saveState();
+      const appOrigin = this.env?.APP_URL || url.origin;
+      const unsubUrl = `${appOrigin}/api/unsubscribe?token=${encodeURIComponent(sub.unsubscribeToken)}`;
+      this.ctx.waitUntil(
+        this.sendOctionEmail({
+          to: sub.email,
+          subject: 'You’re on the OCTION™ 1-of-1 Drop List',
+          type: 'drop_alerts_opt_in',
+          headline: 'Drop Alerts Confirmed',
+          lines: [
+            `You're officially on the OCTION™ early-access list. Whenever a curated 1-of-1 piece hits the floor, you'll be notified first.`,
+          ],
+          ctaLabel: 'View Live Floor',
+          ctaUrl: `${appOrigin}/`,
+          unsubscribeUrl: unsubUrl,
+          idempotencyKey: `sub-confirm-${sub.id}-${Math.floor(now / 60000)}`,
+        })
+      );
+      return jsonResp({ ok: true, subscriber: { id: sub.id, email: sub.email, subscribed: true } }, 201);
+    }
+
+    if ((method === 'GET' || method === 'POST') && pathname === '/api/unsubscribe') {
+      const token = url.searchParams.get('token') || '';
+      if (!Array.isArray(db.subscribers)) db.subscribers = [];
+      const sub = token ? db.subscribers.find((s) => s.unsubscribeToken === token) : null;
+      if (sub) {
+        sub.subscribed = false;
+        sub.unsubscribedAt = Date.now();
+        this.saveState();
+      }
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OCTION™ · Unsubscribed</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#08080a;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:24px;"><div style="max-width:440px;width:100%;background:#111114;border:1px solid #27272a;border-radius:10px;padding:28px;text-align:center;"><div style="font-size:11px;letter-spacing:0.16em;color:#a1a1aa;text-transform:uppercase;margin-bottom:10px;">OCTION™ DROP ALERTS</div><h1 style="margin:0 0 10px;font-size:20px;">${sub ? 'You’ve Been Unsubscribed' : 'Preference Updated'}</h1><p style="margin:0 0 20px;font-size:13.5px;color:#a1a1aa;line-height:1.6;">${sub ? `${escapeHtml(sub.email)} will no longer receive OCTION™ marketing drop broadcasts. Transactional order & security emails remain active.` : 'This unsubscribe link has already been processed or is invalid.'}</p><a href="/" style="display:inline-block;background:#f4f4f5;color:#09090b;text-decoration:none;font-weight:700;font-size:12px;padding:10px 18px;border-radius:6px;letter-spacing:0.06em;text-transform:uppercase;">Return to OCTION™</a></div></body></html>`;
+      return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+
+    // ---- PUBLIC SUPPORT INBOX SUBMISSION ----
+    if (method === 'POST' && pathname === '/api/support') {
+      const body = await request.json().catch(() => ({}));
+      const fromEmail = String(body.email || user?.email || '').trim().toLowerCase();
+      const fromName = String(body.name || user?.name || '').trim().slice(0, 64) || 'Collector';
+      const subject = String(body.subject || '').trim().slice(0, 120);
+      const message = String(body.message || '').trim().slice(0, 2000);
+      const orderRef = String(body.orderRef || '').trim().slice(0, 60) || null;
+      if (!fromEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) {
+        return jsonResp({ error: 'Enter a valid email address so Oction Support can reply.' }, 400);
+      }
+      if (subject.length < 2) return jsonResp({ error: 'Enter a brief subject.' }, 400);
+      if (message.length < 5) return jsonResp({ error: 'Tell us how we can help (min 5 characters).' }, 400);
+
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+      const now = Date.now();
+      const thread = {
+        id: `sup-${crypto.randomUUID().slice(0, 8)}`,
+        fromEmail,
+        fromName,
+        subject,
+        status: 'open',
+        source: 'web',
+        orderRef,
+        createdAt: now,
+        updatedAt: now,
+        messages: [
+          {
+            id: `sm-${crypto.randomUUID().slice(0, 8)}`,
+            direction: 'inbound',
+            senderName: fromName,
+            senderEmail: fromEmail,
+            text: message,
+            timestamp: now,
+          },
+        ],
+      };
+      db.supportThreads.unshift(thread);
+      if (db.supportThreads.length > 100) db.supportThreads.length = 100;
+      this.saveState();
+
+      const appOrigin = this.env?.APP_URL || url.origin;
+      // Acknowledge sender
+      this.ctx.waitUntil(
+        this.sendOctionEmail({
+          to: fromEmail,
+          subject: `We received your message: ${subject} [${thread.id}]`,
+          type: 'support_ack',
+          headline: 'OCTION™ Support Received Your Request',
+          lines: [
+            `Hi ${fromName}, thanks for reaching out. Ticket ${thread.id} is now in our Concierge & Hub Support queue.`,
+            `Subject: ${subject}`,
+            `We'll reply directly to this email address shortly.`,
+          ],
+          ctaLabel: 'Return to OCTION™',
+          ctaUrl: `${appOrigin}/`,
+          idempotencyKey: `support-ack-${thread.id}`,
+        })
+      );
+
+      // Alert Admin inbox owner
+      const adminUser = db.users.find((u) => u.role === 'admin' && u.email && !u.email.endsWith('@oction.club'))
+        || db.users.find((u) => u.role === 'admin' && u.email);
+      if (adminUser?.email && adminUser.email !== fromEmail) {
+        this.ctx.waitUntil(
+          this.sendOctionEmail({
+            to: adminUser.email,
+            subject: `[Support ${thread.id}] ${subject}`,
+            type: 'support_admin_alert',
+            headline: `New Support Ticket from ${fromName}`,
+            lines: [
+              `From: ${fromName} (${fromEmail})${orderRef ? ` · Ref: ${orderRef}` : ''}`,
+              `Message: ${message.slice(0, 500)}`,
+            ],
+            ctaLabel: 'Reply in Admin Inbox',
+            ctaUrl: `${appOrigin}/admin`,
+            replyTo: fromEmail,
+            idempotencyKey: `support-admin-${thread.id}`,
+          })
+        );
+      }
+
+      return jsonResp({ ok: true, threadId: thread.id }, 201);
+    }
+
+    // ---- RESEND INBOUND RECEIVING WEBHOOK (email.received -> Support Inbox) ----
+    if (pathname === '/api/webhooks/resend-inbound') {
+      if (method === 'GET') {
+        return jsonResp({
+          ok: true,
+          provider: 'resend-inbound',
+          webhookSecretConfigured: Boolean(this.env?.RESEND_WEBHOOK_SECRET),
+          event: 'email.received',
+        });
+      }
+      if (method === 'POST') {
+        const rawBody = await request.text();
+        if (this.env?.RESEND_WEBHOOK_SECRET) {
+          const check = await verifySvixSignature(rawBody, request.headers, this.env.RESEND_WEBHOOK_SECRET);
+          if (!check.valid) {
+            return jsonResp({ error: 'Invalid Resend webhook signature.' }, 401);
+          }
+        }
+        let payload;
+        try {
+          payload = JSON.parse(rawBody);
+        } catch {
+          return jsonResp({ error: 'Invalid JSON payload.' }, 400);
+        }
+        if (payload?.type !== 'email.received') {
+          return jsonResp({ received: true, ignored: payload?.type || 'unknown' });
+        }
+
+        const data = payload.data || {};
+        const emailId = data.email_id || data.id || null;
+        const rawFrom = Array.isArray(data.from) ? data.from[0] : String(data.from || '');
+        const emailMatch = rawFrom.match(/<([^>]+)>/);
+        const fromEmail = (emailMatch ? emailMatch[1] : rawFrom).trim().toLowerCase() || 'unknown@sender.invalid';
+        const fromName = (emailMatch ? rawFrom.replace(/<[^>]+>/, '').replace(/"/g, '').trim() : fromEmail.split('@')[0]) || 'Collector';
+        const subject = String(data.subject || '(No subject)').trim().slice(0, 140);
+        let textBody = String(data.text || '').trim();
+        if (!textBody && data.html) textBody = stripHtmlToText(data.html);
+
+        // If webhook payload only includes metadata, fetch full inbound body via Resend Receiving API when key is present
+        if (!textBody && emailId && this.env?.RESEND_API_KEY) {
+          try {
+            const rRes = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
+              headers: { Authorization: `Bearer ${this.env.RESEND_API_KEY}` },
+            });
+            if (rRes.ok) {
+              const rData = await rRes.json().catch(() => ({}));
+              textBody = String(rData?.text || '').trim() || stripHtmlToText(rData?.html || '');
+            }
+          } catch {
+            // fallback below
+          }
+        }
+        if (!textBody) textBody = '(Empty message body)';
+        textBody = textBody.slice(0, 4000);
+
+        if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+        const normSubj = subject.replace(/^(re|fwd):\s*/i, '').trim().toLowerCase();
+        const ticketIdMatch = subject.match(/\[(sup-[a-z0-9-]+)\]/i);
+        let thread = ticketIdMatch
+          ? db.supportThreads.find((t) => t.id.toLowerCase() === ticketIdMatch[1].toLowerCase())
+          : db.supportThreads.find(
+              (t) =>
+                t.fromEmail === fromEmail &&
+                t.subject.replace(/^(re|fwd):\s*/i, '').trim().toLowerCase() === normSubj
+            );
+
+        const now = Date.now();
+        const inboundMsg = {
+          id: `sm-${crypto.randomUUID().slice(0, 8)}`,
+          direction: 'inbound',
+          senderName: fromName,
+          senderEmail: fromEmail,
+          text: textBody,
+          resendId: emailId,
+          timestamp: now,
+        };
+
+        if (thread) {
+          if (emailId && thread.messages.some((m) => m.resendId === emailId)) {
+            return jsonResp({ received: true, duplicate: true, threadId: thread.id });
+          }
+          thread.status = 'open';
+          thread.updatedAt = now;
+          thread.messages.push(inboundMsg);
+        } else {
+          thread = {
+            id: `sup-${crypto.randomUUID().slice(0, 8)}`,
+            fromEmail,
+            fromName,
+            subject,
+            status: 'open',
+            source: 'email',
+            orderRef: null,
+            createdAt: now,
+            updatedAt: now,
+            messages: [inboundMsg],
+          };
+          db.supportThreads.unshift(thread);
+          if (db.supportThreads.length > 100) db.supportThreads.length = 100;
+        }
+        this.saveState();
+        return jsonResp({ received: true, threadId: thread.id });
       }
     }
 
@@ -2376,8 +2850,13 @@ export class OctionHub extends DurableObject {
             cryptoWallets: this.getPaymentConfig().cryptoWallets,
           },
           emailLive: Boolean(this.env?.RESEND_API_KEY),
+          emailFrom: this.env?.EMAIL_FROM || 'OCTION™ <onboarding@resend.dev>',
+          inboundWebhookSecretSet: Boolean(this.env?.RESEND_WEBHOOK_SECRET),
           storageMode: this.env?.UPLOADS_BUCKET ? 'r2' : 'sqlite',
-          emailLog: (db.emailLog || []).slice(0, 25),
+          emailLog: (db.emailLog || []).slice(0, 40),
+          subscribers: (db.subscribers || []).slice(0, 200),
+          broadcasts: (db.broadcasts || []).slice(0, 30),
+          supportThreads: (db.supportThreads || []).slice(0, 100),
           users: db.users.map(sanitizeUser),
           orders: db.orders.map((o) => {
             const seller = db.users.find((u) => u.id === o.sellerId);
@@ -2511,6 +2990,7 @@ export class OctionHub extends DurableObject {
         lot.status = 'sold';
         lot.paymentStatus = 'pending_payment';
         const newOrder = this.ensurePendingOrderForWonLot(lot, runnerUp.bidderId);
+        this.notifyAuctionWon(lot, newOrder);
         this.pushActivity({
           id: `act-${crypto.randomUUID().slice(0, 8)}`,
           type: 'settled',
@@ -2566,7 +3046,188 @@ export class OctionHub extends DurableObject {
         });
         this.saveState();
         this.broadcast('order_updated', { order });
+        const appOriginStage = this.env?.APP_URL || url.origin;
+        const cfgStage = this.getPaymentConfig();
+        if (body.stage === 'shipped_to_buyer') {
+          const buyerUser = db.users.find((u) => u.id === order.buyerId);
+          if (buyerUser?.email) {
+            this.ctx.waitUntil(
+              this.sendOctionEmail({
+                to: buyerUser.email,
+                subject: `Dispatched from Oction Hub · ${order.lotNumber} (${order.buyerOutboundTracking})`,
+                type: 'order_shipped_buyer',
+                headline: `Your 1-of-1 Piece Is On The Way`,
+                lines: [
+                  `"${order.lotTitle}" passed Oction Hub authentication & condition inspection.`,
+                  `Carrier: ${order.carrier} · Tracking #: ${order.buyerOutboundTracking}`,
+                ],
+                ctaLabel: 'Track Delivery',
+                ctaUrl: `${appOriginStage}/`,
+                idempotencyKey: `shipped-${order.id}-${order.buyerOutboundTracking}`,
+              })
+            );
+          }
+        }
+        if (body.stage === 'delivered') {
+          const sellerUser = db.users.find((u) => u.id === order.sellerId);
+          if (sellerUser?.email) {
+            this.ctx.waitUntil(
+              this.sendOctionEmail({
+                to: sellerUser.email,
+                subject: `Delivered & 90% Payout Released · ${order.lotNumber}`,
+                type: 'payout_released_seller',
+                headline: `90% Payout Released for ${order.lotNumber}`,
+                lines: [
+                  `Buyer delivery for "${order.lotTitle}" is confirmed.`,
+                  `Your 90% net payout of ${formatNairaDual(order.sellerPayoutUsd, cfgStage.ngnRate)} has been released by Oction Admin.`,
+                ],
+                ctaLabel: 'View Payouts',
+                ctaUrl: `${appOriginStage}/`,
+                idempotencyKey: `payout-${order.id}`,
+              })
+            );
+          }
+        }
         return jsonResp({ order });
+      }
+
+      // ---- ADMIN MARKETING DROP BROADCASTS ----
+      if (method === 'POST' && pathname === '/api/admin/broadcasts') {
+        const body = await request.json().catch(() => ({}));
+        const subject = String(body.subject || '').trim().slice(0, 140);
+        const headline = String(body.headline || subject).trim().slice(0, 140);
+        const message = String(body.message || '').trim().slice(0, 3000);
+        const testOnly = Boolean(body.testOnly);
+        const lotId = body.lotId ? String(body.lotId).trim() : null;
+        if (subject.length < 3) return jsonResp({ error: 'Enter a broadcast subject (min 3 chars).' }, 400);
+        if (message.length < 5) return jsonResp({ error: 'Enter a broadcast message (min 5 chars).' }, 400);
+
+        const appOrigin = this.env?.APP_URL || url.origin;
+        const featuredLot = lotId ? db.lots.find((l) => l.id === lotId) : null;
+        const ctaUrl = featuredLot ? `${appOrigin}/drop/${encodeURIComponent(featuredLot.id)}` : `${appOrigin}/`;
+        const ctaLabel = featuredLot ? `Bid on ${featuredLot.lotNumber}` : 'Explore Live Floor';
+        const cfgB = this.getPaymentConfig();
+        const extraLines = message.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+        if (featuredLot) {
+          extraLines.push(
+            `Featured Drop: ${featuredLot.lotNumber} · ${featuredLot.title} by ${featuredLot.creator} — Current Bid: ${formatNairaDual(featuredLot.currentBid, cfgB.ngnRate)}`
+          );
+        }
+
+        if (!Array.isArray(db.subscribers)) db.subscribers = [];
+        if (!Array.isArray(db.broadcasts)) db.broadcasts = [];
+        const broadcastId = `brd-${crypto.randomUUID().slice(0, 8)}`;
+
+        const recipients = testOnly
+          ? [{ id: user.id, email: user.email, name: user.name, unsubscribeToken: 'test-preview' }]
+          : db.subscribers.filter((s) => s.subscribed !== false);
+
+        if (recipients.length === 0) {
+          return jsonResp({ error: 'No active opted-in subscribers yet. Send a Test Preview first or add subscribers.' }, 400);
+        }
+
+        let sentCount = 0;
+        let failedCount = 0;
+        for (const rec of recipients) {
+          const unsubUrl = `${appOrigin}/api/unsubscribe?token=${encodeURIComponent(rec.unsubscribeToken || 'preview')}`;
+          const res = await this.sendOctionEmail({
+            to: rec.email,
+            subject: testOnly ? `[TEST] ${subject}` : subject,
+            type: testOnly ? 'broadcast_test' : 'drop_broadcast',
+            headline,
+            lines: extraLines,
+            ctaLabel,
+            ctaUrl,
+            unsubscribeUrl: unsubUrl,
+            idempotencyKey: `broadcast-${broadcastId}-${rec.id}`,
+          });
+          if (res.status === 'sent' || res.status === 'logged') sentCount++;
+          else failedCount++;
+        }
+
+        const record = {
+          id: broadcastId,
+          subject,
+          headline,
+          message,
+          dropId: featuredLot?.id || null,
+          dropNumber: featuredLot?.lotNumber || null,
+          recipientCount: recipients.length,
+          sentCount,
+          failedCount,
+          testOnly,
+          sentBy: user.name,
+          sentAt: Date.now(),
+        };
+        db.broadcasts.unshift(record);
+        if (db.broadcasts.length > 30) db.broadcasts.length = 30;
+        this.saveState();
+        return jsonResp({ broadcast: record, emailLive: Boolean(this.env?.RESEND_API_KEY) }, 201);
+      }
+
+      const adminSubDelMatch = pathname.match(/^\/api\/admin\/subscribers\/([^/]+)$/);
+      if (method === 'DELETE' && adminSubDelMatch) {
+        const subId = decodeURIComponent(adminSubDelMatch[1]);
+        if (!Array.isArray(db.subscribers)) db.subscribers = [];
+        db.subscribers = db.subscribers.filter((s) => s.id !== subId);
+        this.saveState();
+        return jsonResp({ ok: true });
+      }
+
+      // ---- ADMIN SUPPORT INBOX ROUTES ----
+      const adminInboxReplyMatch = pathname.match(/^\/api\/admin\/inbox\/([^/]+)\/reply$/);
+      if (method === 'POST' && adminInboxReplyMatch) {
+        const threadId = decodeURIComponent(adminInboxReplyMatch[1]);
+        if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+        const thread = db.supportThreads.find((t) => t.id === threadId);
+        if (!thread) return jsonResp({ error: 'Support thread not found.' }, 404);
+        const body = await request.json().catch(() => ({}));
+        const replyText = String(body.text || '').trim().slice(0, 3000);
+        if (replyText.length < 2) return jsonResp({ error: 'Enter a reply message.' }, 400);
+
+        const msgId = `sm-${crypto.randomUUID().slice(0, 8)}`;
+        const replySubject = thread.subject.toLowerCase().startsWith('re:')
+          ? thread.subject
+          : `Re: ${thread.subject} [${thread.id}]`;
+        const emailResult = await this.sendOctionEmail({
+          to: thread.fromEmail,
+          subject: replySubject,
+          type: 'support_reply',
+          headline: `OCTION™ Support Reply`,
+          lines: replyText.split(/\n+/).map((l) => l.trim()).filter(Boolean),
+          replyTo: this.env?.SUPPORT_REPLY_TO || undefined,
+          idempotencyKey: `support-reply-${msgId}`,
+        });
+
+        const msg = {
+          id: msgId,
+          direction: 'outbound',
+          senderName: `${user.name} (Oction Support)`,
+          senderEmail: this.env?.EMAIL_FROM || 'OCTION™ <onboarding@resend.dev>',
+          text: replyText,
+          resendId: emailResult.resendId || null,
+          deliveryStatus: emailResult.status,
+          timestamp: Date.now(),
+        };
+        thread.messages.push(msg);
+        thread.updatedAt = Date.now();
+        this.saveState();
+        return jsonResp({ thread, message: msg }, 201);
+      }
+
+      const adminInboxPatchMatch = pathname.match(/^\/api\/admin\/inbox\/([^/]+)$/);
+      if (method === 'PATCH' && adminInboxPatchMatch) {
+        const threadId = decodeURIComponent(adminInboxPatchMatch[1]);
+        if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+        const thread = db.supportThreads.find((t) => t.id === threadId);
+        if (!thread) return jsonResp({ error: 'Support thread not found.' }, 404);
+        const body = await request.json().catch(() => ({}));
+        if (body.status === 'open' || body.status === 'resolved') {
+          thread.status = body.status;
+          thread.updatedAt = Date.now();
+        }
+        this.saveState();
+        return jsonResp({ thread });
       }
 
       const adminLotMatch = pathname.match(/^\/api\/admin\/lots\/([^/]+)(?:\/(settle))?$/);
@@ -2588,6 +3249,7 @@ export class OctionHub extends DurableObject {
           let order = null;
           if (lot.status === 'sold' && winner) {
             order = this.ensurePendingOrderForWonLot(lot, winner.bidderId);
+            this.notifyAuctionWon(lot, order);
           }
           const activityEntry = {
             id: `act-${crypto.randomUUID().slice(0, 8)}`,

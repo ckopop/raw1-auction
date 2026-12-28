@@ -133,7 +133,15 @@ export function Header({
   );
 }
 
-export function Footer({ onOpenLegal }: { onOpenLegal?: (doc: LegalDocType) => void }) {
+export function Footer({
+  onOpenLegal,
+  onOpenDropAlerts,
+  onOpenSupport,
+}: {
+  onOpenLegal?: (doc: LegalDocType) => void;
+  onOpenDropAlerts?: () => void;
+  onOpenSupport?: () => void;
+}) {
   return (
     <footer className="site-footer">
       <div className="footer-inner">
@@ -164,7 +172,24 @@ export function Footer({ onOpenLegal }: { onOpenLegal?: (doc: LegalDocType) => v
               {label}
             </a>
           ))}
-          <a href="mailto:support@oction.club">support@oction.club</a>
+          <a
+            href="#drop-alerts"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenDropAlerts?.();
+            }}
+          >
+            Drop Alerts
+          </a>
+          <a
+            href="#support"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenSupport?.();
+            }}
+          >
+            Support
+          </a>
         </nav>
       </div>
     </footer>

@@ -244,7 +244,59 @@ export interface EmailLogItem {
   subject: string;
   type: string;
   status: 'sent' | 'logged' | 'failed' | 'sending';
+  resendId?: string | null;
+  error?: string | null;
+  idempotencyKey?: string | null;
   timestamp: number;
+}
+
+export interface SubscriberItem {
+  id: string;
+  email: string;
+  name: string;
+  source: string;
+  subscribed: boolean;
+  createdAt: number;
+  unsubscribedAt?: number | null;
+}
+
+export interface BroadcastRecord {
+  id: string;
+  subject: string;
+  headline: string;
+  message: string;
+  dropId?: string | null;
+  dropNumber?: string | null;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  testOnly: boolean;
+  sentBy: string;
+  sentAt: number;
+}
+
+export interface SupportMessageItem {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  senderName: string;
+  senderEmail: string;
+  text: string;
+  resendId?: string | null;
+  deliveryStatus?: string;
+  timestamp: number;
+}
+
+export interface SupportThread {
+  id: string;
+  fromEmail: string;
+  fromName: string;
+  subject: string;
+  status: 'open' | 'resolved';
+  source: 'web' | 'email';
+  orderRef?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  messages: SupportMessageItem[];
 }
 
 export interface AdminOverview {
@@ -261,8 +313,13 @@ export interface AdminOverview {
   };
   settings?: AdminSettings;
   emailLive?: boolean;
+  emailFrom?: string;
+  inboundWebhookSecretSet?: boolean;
   storageMode?: 'r2' | 'sqlite';
   emailLog?: EmailLogItem[];
+  subscribers?: SubscriberItem[];
+  broadcasts?: BroadcastRecord[];
+  supportThreads?: SupportThread[];
   users: UserAccount[];
   orders: OrderRecord[];
   lots: Lot[];

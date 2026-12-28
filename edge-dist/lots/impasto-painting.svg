@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <linearGradient id="plaster" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2EDE5"/>
+      <stop offset="100%" stop-color="#DDD4C6"/>
+    </linearGradient>
+    <linearGradient id="linen" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#E7DEC9"/>
+      <stop offset="50%" stop-color="#DCCFB5"/>
+      <stop offset="100%" stop-color="#CDBCA0"/>
+    </linearGradient>
+    <linearGradient id="sienna" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#B9542E"/>
+      <stop offset="55%" stop-color="#8F391D"/>
+      <stop offset="100%" stop-color="#5A2010"/>
+    </linearGradient>
+    <linearGradient id="ochre" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#DFAA55"/>
+      <stop offset="100%" stop-color="#B77829"/>
+    </linearGradient>
+    <filter id="frameShadow" x="-15%" y="-10%" width="140%" height="135%">
+      <feDropShadow dx="18" dy="26" stdDeviation="24" flood-color="#221C16" flood-opacity="0.28"/>
+    </filter>
+    <filter id="impasto">
+      <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="4" result="noise"/>
+      <feDiffuseLighting in="noise" lighting-color="#FFF7EA" surfaceScale="3.2">
+        <feDistantLight azimuth="45" elevation="55"/>
+      </feDiffuseLighting>
+      <feComposite operator="in" in2="SourceGraphic"/>
+      <feBlend in="SourceGraphic" mode="multiply"/>
+    </filter>
+    <filter id="grain2">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.045"/></feComponentTransfer>
+    </filter>
+  </defs>
+  <rect width="900" height="1200" fill="url(#plaster)"/>
+  <!-- Slim Walnut Frame + Canvas -->
+  <g filter="url(#frameShadow)">
+    <rect x="115" y="130" width="670" height="900" fill="#4A3425" rx="3"/>
+    <rect x="130" y="145" width="640" height="870" fill="#231912"/>
+    <rect x="137" y="152" width="626" height="856" fill="url(#linen)"/>
+    <!-- Abstract Impasto Layers -->
+    <g clip-path="inset(152px 137px 192px 137px)">
+      <!-- Charcoal geological mass -->
+      <path d="M137 640 C260 590 380 650 510 560 C620 485 690 540 763 510 L763 1008 L137 1008 Z" fill="#23201E" opacity="0.9"/>
+      <path d="M137 740 C300 715 470 795 763 690 L763 1008 L137 1008 Z" fill="#171412"/>
+      <!-- Burnt Sienna broad knife sweeps -->
+      <path d="M150 320 C275 265 445 255 620 340 C705 380 745 450 758 535 C630 570 490 520 360 575 C240 625 180 560 150 475 Z" fill="url(#sienna)"/>
+      <path d="M210 385 C355 340 530 390 665 475 C570 515 415 500 245 495 Z" fill="#C96438" opacity="0.82"/>
+      <!-- Ochre luminous horizon -->
+      <path d="M175 505 C325 460 520 455 725 535 C690 595 545 615 390 610 C285 606 205 575 175 505 Z" fill="url(#ochre)" opacity="0.92"/>
+      <!-- Bone white thick palette knife slabs -->
+      <path d="M245 215 L635 205 L665 315 C520 335 370 305 225 328 Z" fill="#F4EEE3" opacity="0.92"/>
+      <path d="M310 525 L595 510 L578 582 L292 595 Z" fill="#F7F2E8" opacity="0.86"/>
+      <path d="M460 665 L715 640 L702 715 L445 735 Z" fill="#E9DFCE" opacity="0.72"/>
+      <!-- Raw graphite gestures -->
+      <path d="M210 290 C340 310 475 270 670 355" fill="none" stroke="#1E1A18" stroke-width="14" stroke-linecap="round" opacity="0.65"/>
+      <path d="M245 775 C390 735 520 810 695 765" fill="none" stroke="#9B4523" stroke-width="18" stroke-linecap="round" opacity="0.72"/>
+      <path d="M295 452 C405 425 510 455 625 415" fill="none" stroke="#FFF9EE" stroke-width="9" stroke-linecap="round" opacity="0.75"/>
+      <!-- Impasto lighting sheen -->
+      <rect x="137" y="152" width="626" height="856" fill="#FFFFFF" opacity="0.06" filter="url(#impasto)"/>
+    </g>
+  </g>
+  <rect width="900" height="1200" filter="url(#grain2)"/>
+</svg>

@@ -12,16 +12,19 @@ import {
   Eye,
   EyeOff,
   Gavel,
+  Inbox,
   LayoutDashboard,
   Lock,
   LogOut,
   Mail,
+  Megaphone,
   Package,
   Radio,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Send,
   Settings,
   Shield,
   Star,
@@ -34,11 +37,15 @@ import {
   adminAdvanceOrderStage,
   adminConfirmCryptoOrder,
   adminDeleteLot,
+  adminDeleteSubscriber,
   adminOfferRunnerUp,
   adminRelistUnpaidOrder,
+  adminReplySupportThread,
+  adminSendBroadcast,
   adminSettleLot,
   adminUpdateLot,
   adminUpdateSettings,
+  adminUpdateSupportThread,
   adminUpdateUser,
   fetchAdminOverview,
   loginAccount,
@@ -49,6 +56,7 @@ import type {
   DeliveryStage,
   OrderRecord,
   PaymentConfig,
+  SupportThread,
   UserAccount,
 } from '../types';
 import { formatCountdown, formatCurrency, formatRelativeTime } from '../utils/format';
@@ -69,7 +77,7 @@ interface AdminPortalProps {
   onCatalogueMutated: () => Promise<void>;
 }
 
-type AdminSection = 'overview' | 'orders' | 'listings' | 'users' | 'settings';
+type AdminSection = 'overview' | 'orders' | 'listings' | 'users' | 'broadcasts' | 'inbox' | 'settings';
 
 export function AdminPortal({
   user,
@@ -118,6 +126,17 @@ export function AdminPortal({
   const [walletEvm, setWalletEvm] = useState(paymentConfig.cryptoWallets?.evm || '');
   const [walletTrc20, setWalletTrc20] = useState(paymentConfig.cryptoWallets?.trc20 || '');
   const [walletBtc, setWalletBtc] = useState(paymentConfig.cryptoWallets?.btc || '');
+
+  // Marketing Broadcast state
+  const [bcSubject, setBcSubject] = useState('');
+  const [bcHeadline, setBcHeadline] = useState('');
+  const [bcMessage, setBcMessage] = useState('');
+  const [bcLotId, setBcLotId] = useState('');
+
+  // Support Inbox state
+  const [inboxFilter, setInboxFilter] = useState<'open' | 'resolved' | 'all'>('open');
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
 
   const isAdmin = user?.role === 'admin';
 
@@ -199,6 +218,26 @@ export function AdminPortal({
   const actionQueueCount = data
     ? data.orders.filter((o) => o.status === 'paid' && o.deliveryStage !== 'delivered').length
     : 0;
+
+  const openInboxCount = data
+    ? (data.supportThreads || []).filter((t) => t.status === 'open').length
+    : 0;
+
+  const activeSubscribersCount = data
+    ? (data.subscribers || []).filter((s) => s.subscribed).length
+    : 0;
+
+  const filteredThreads = useMemo(() => {
+    const list = data?.supportThreads || [];
+    if (inboxFilter === 'all') return list;
+    return list.filter((t) => t.status === inboxFilter);
+  }, [data, inboxFilter]);
+
+  const activeThread: SupportThread | null = useMemo(() => {
+    const list = data?.supportThreads || [];
+    if (activeThreadId) return list.find((t) => t.id === activeThreadId) || filteredThreads[0] || null;
+    return filteredThreads[0] || null;
+  }, [data, activeThreadId, filteredThreads]);
 
   function flashNotice(msg: string) {
     setNotice(msg);
@@ -484,6 +523,80 @@ export function AdminPortal({
     }
   }
 
+  async function handleSendBroadcast(testOnly: boolean) {
+    setBusyId(testOnly ? 'bc-test' : 'bc-send');
+    setError(null);
+    try {
+      const res = await adminSendBroadcast({
+        subject: bcSubject.trim(),
+        headline: bcHeadline.trim() || undefined,
+        message: bcMessage.trim(),
+        lotId: bcLotId || null,
+        testOnly,
+      });
+      await load();
+      if (testOnly) {
+        flashNotice(`Test broadcast dispatched to ${user?.email} (${res.emailLive ? 'Resend Live' : 'Logged'}).`);
+      } else {
+        setBcSubject('');
+        setBcHeadline('');
+        setBcMessage('');
+        setBcLotId('');
+        flashNotice(`Drop broadcast sent to ${res.broadcast.sentCount}/${res.broadcast.recipientCount} opted-in subscribers.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Broadcast failed.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteSubscriber(subId: string) {
+    setBusyId(subId);
+    setError(null);
+    try {
+      await adminDeleteSubscriber(subId);
+      await load();
+      flashNotice('Subscriber removed.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove subscriber.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleInboxReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeThread || !replyDraft.trim()) return;
+    setBusyId('inbox-reply');
+    setError(null);
+    try {
+      await adminReplySupportThread(activeThread.id, replyDraft.trim());
+      setReplyDraft('');
+      await load();
+      flashNotice(`Reply emailed to ${activeThread.fromEmail}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send reply.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleThreadStatus(thread: SupportThread) {
+    setBusyId(thread.id);
+    setError(null);
+    try {
+      const next = thread.status === 'open' ? 'resolved' : 'open';
+      await adminUpdateSupportThread(thread.id, next);
+      await load();
+      flashNotice(`Ticket ${thread.id} marked ${next}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update ticket.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="admin-shell">
       {/* Left Sidebar */}
@@ -546,6 +659,30 @@ export function AdminPortal({
 
           <button
             type="button"
+            className={`admin-nav-btn ${section === 'broadcasts' ? 'active' : ''}`}
+            onClick={() => setSection('broadcasts')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <Megaphone size={15} />
+              Broadcasts
+            </span>
+            <span className="nav-badge">{activeSubscribersCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-btn ${section === 'inbox' ? 'active' : ''}`}
+            onClick={() => setSection('inbox')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+              <Inbox size={15} />
+              Support Inbox
+            </span>
+            {openInboxCount > 0 && <span className="nav-badge alert">{openInboxCount}</span>}
+          </button>
+
+          <button
+            type="button"
             className={`admin-nav-btn ${section === 'settings' ? 'active' : ''}`}
             onClick={() => setSection('settings')}
           >
@@ -583,6 +720,8 @@ export function AdminPortal({
               {section === 'orders' && 'Orders, Hub Inspection & Payouts'}
               {section === 'listings' && 'Listings & Auction Control'}
               {section === 'users' && 'User & Role Management'}
+              {section === 'broadcasts' && 'Drop Broadcasts & Subscribers'}
+              {section === 'inbox' && 'Support Concierge Inbox'}
               {section === 'settings' && 'Platform Settings & Fees'}
             </h1>
             <p className="section-sub">
@@ -1226,7 +1365,331 @@ export function AdminPortal({
               </div>
             )}
 
-            {/* ---- 5. SETTINGS ---- */}
+            {/* ---- 5. MARKETING DROP BROADCASTS ---- */}
+            {section === 'broadcasts' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 760 }}>
+                <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="metric-label" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Megaphone size={12} />
+                      <span>COMPOSE DROP BROADCAST</span>
+                    </div>
+                    <span className={`status-pill ${data.emailLive ? 'emerald' : 'amber'}`}>
+                      {data.emailLive ? 'RESEND LIVE' : 'LOG-ONLY · ADD RESEND_API_KEY'}
+                    </span>
+                  </div>
+
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Every drop broadcast automatically includes a 1-click <strong>Unsubscribe</strong> footer link and <code>List-Unsubscribe</code> header. Always send a <strong>Test Preview</strong> to yourself first before broadcasting to all <strong>{activeSubscribersCount}</strong> opted-in subscribers.
+                  </p>
+
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="bc-subj">Email Subject</label>
+                      <input
+                        id="bc-subj"
+                        placeholder="e.g. DROP 009 is Live — 1-of-1 Hand-Painted Leather"
+                        value={bcSubject}
+                        onChange={(e) => setBcSubject(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bc-head">Headline (Optional)</label>
+                      <input
+                        id="bc-head"
+                        placeholder="Defaults to subject"
+                        value={bcHeadline}
+                        onChange={(e) => setBcHeadline(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="bc-lot">Feature a Live Drop (Optional — adds direct Bid CTA & ₦ price)</label>
+                    <select
+                      id="bc-lot"
+                      className="select-pill"
+                      style={{ width: '100%', padding: '9px 12px', fontSize: 13 }}
+                      value={bcLotId}
+                      onChange={(e) => setBcLotId(e.target.value)}
+                    >
+                      <option value="">No specific drop (Link to Live Floor)</option>
+                      {data.lots
+                        .filter((l) => l.status === 'live')
+                        .map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.lotNumber} · {l.title} ({formatCurrency(l.currentBid)})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="bc-msg">Message Body</label>
+                    <textarea
+                      id="bc-msg"
+                      rows={4}
+                      placeholder="Announce your upcoming or live 1-of-1 drop, creator story, and 24-hour bidding window..."
+                      value={bcMessage}
+                      onChange={(e) => setBcMessage(e.target.value)}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end', paddingTop: 4 }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={busyId !== null || !bcSubject.trim() || !bcMessage.trim()}
+                      onClick={() => handleSendBroadcast(true)}
+                    >
+                      <Mail size={14} />
+                      <span>{busyId === 'bc-test' ? 'Sending Test…' : `Send Test to ${user.email}`}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={busyId !== null || !bcSubject.trim() || !bcMessage.trim() || activeSubscribersCount === 0}
+                      onClick={() => handleSendBroadcast(false)}
+                    >
+                      <Send size={14} />
+                      <span>{busyId === 'bc-send' ? 'Broadcasting…' : `Send to ${activeSubscribersCount} Subscribers`}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Opt-In Subscribers */}
+                <div className="admin-panel-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className="metric-label" style={{ margin: 0 }}>
+                      OPT-IN DROP LIST ({activeSubscribersCount} ACTIVE / {(data.subscribers || []).length} TOTAL)
+                    </div>
+                  </div>
+                  {(data.subscribers || []).length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                      No subscribers yet. Visitors can opt in via <strong>Drop Alerts</strong> in the footer.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {(data.subscribers || []).map((sub) => (
+                        <div key={sub.id} className="ledger-row" style={{ fontSize: 12.5 }}>
+                          <div>
+                            <strong>{sub.email}</strong>
+                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                              {sub.name} · {sub.source} · {formatRelativeTime(sub.createdAt, now)}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className={`status-pill ${sub.subscribed ? 'emerald' : 'neutral'}`} style={{ fontSize: 10 }}>
+                              {sub.subscribed ? 'subscribed' : 'unsubscribed'}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '4px 8px', fontSize: 11, color: 'var(--live)' }}
+                              disabled={busyId === sub.id}
+                              onClick={() => handleDeleteSubscriber(sub.id)}
+                              title="Remove subscriber"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Past Broadcasts */}
+                {(data.broadcasts || []).length > 0 && (
+                  <div className="admin-panel-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="metric-label" style={{ margin: 0 }}>BROADCAST HISTORY</div>
+                    {(data.broadcasts || []).map((b) => (
+                      <div key={b.id} className="ledger-row" style={{ fontSize: 12.5 }}>
+                        <div>
+                          <strong>{b.testOnly ? `[TEST] ${b.subject}` : b.subject}</strong>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                            {b.sentCount}/{b.recipientCount} delivered{b.dropNumber ? ` · ${b.dropNumber}` : ''} · by {b.sentBy}
+                          </div>
+                        </div>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-subtle)' }}>
+                          {formatRelativeTime(b.sentAt, now)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ---- 6. SUPPORT CONCIERGE INBOX ---- */}
+            {section === 'inbox' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {(['open', 'resolved', 'all'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        className={`chip ${inboxFilter === f ? 'active' : ''}`}
+                        onClick={() => setInboxFilter(f)}
+                      >
+                        {f === 'open' ? `Open (${openInboxCount})` : f === 'resolved' ? 'Resolved' : `All (${(data.supportThreads || []).length})`}
+                      </button>
+                    ))}
+                  </div>
+                  <span className={`status-pill ${data.emailLive ? 'emerald' : 'amber'}`}>
+                    {data.emailLive ? 'EMAIL REPLIES LIVE' : 'REPLIES LOG-ONLY UNTIL RESEND_API_KEY SET'}
+                  </span>
+                </div>
+
+                {filteredThreads.length === 0 ? (
+                  <div className="empty-card">
+                    <h3>Support Inbox Is Clear</h3>
+                    <p>Customer inquiries from the footer Support form and inbound emails sent to your custom domain webhook appear here.</p>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16, alignItems: 'start' }}>
+                    <div className="admin-panel-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {filteredThreads.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setActiveThreadId(t.id)}
+                          style={{
+                            textAlign: 'left',
+                            padding: '10px 12px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: `1px solid ${activeThread?.id === t.id ? 'var(--ink)' : 'var(--border)'}`,
+                            background: activeThread?.id === t.id ? 'var(--surface-alt)' : 'transparent',
+                            color: 'var(--ink)',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <strong style={{ fontSize: 13 }}>{t.subject}</strong>
+                            <span className={`status-pill ${t.status === 'open' ? 'amber' : 'emerald'}`} style={{ fontSize: 9.5 }}>
+                              {t.status}
+                            </span>
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                            {t.fromName} · {t.fromEmail}
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-subtle)', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{t.source === 'email' ? 'INBOUND EMAIL' : 'WEB CONCIERGE'} · {t.messages.length} msg</span>
+                            <span>{formatRelativeTime(t.updatedAt, now)}</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeThread && (
+                      <div className="admin-panel-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: 12 }}>
+                          <div>
+                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-subtle)' }}>
+                              {activeThread.id} · {activeThread.source === 'email' ? 'Inbound Email' : 'Web Form'}
+                              {activeThread.orderRef ? ` · Ref: ${activeThread.orderRef}` : ''}
+                            </div>
+                            <h3 style={{ margin: '4px 0 2px', fontSize: 16 }}>{activeThread.subject}</h3>
+                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                              From: {activeThread.fromName} &lt;{activeThread.fromEmail}&gt;
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 10px', fontSize: 11 }}
+                            disabled={busyId === activeThread.id}
+                            onClick={() => handleToggleThreadStatus(activeThread)}
+                          >
+                            <CheckCircle2 size={13} />
+                            <span>{activeThread.status === 'open' ? 'Mark Resolved' : 'Reopen'}</span>
+                          </button>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 340, overflowY: 'auto' }}>
+                          {activeThread.messages.map((m) => (
+                            <div
+                              key={m.id}
+                              style={{
+                                padding: '10px 12px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid var(--border)',
+                                background: m.direction === 'outbound' ? 'var(--surface-alt)' : 'transparent',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)', marginBottom: 6 }}>
+                                <span>{m.direction === 'outbound' ? `↑ ${m.senderName}` : `↓ ${m.senderName}`}</span>
+                                <span>{formatRelativeTime(m.timestamp, now)}</span>
+                              </div>
+                              <div style={{ fontSize: 13, lineHeight: 1.55, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                {m.text}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <form onSubmit={handleInboxReply} style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                          <div className="field">
+                            <label htmlFor="inbox-reply">Email Reply to {activeThread.fromEmail}</label>
+                            <textarea
+                              id="inbox-reply"
+                              rows={3}
+                              required
+                              placeholder="Write your reply — sent via Resend directly to the collector's email…"
+                              value={replyDraft}
+                              onChange={(e) => setReplyDraft(e.target.value)}
+                            />
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                            <button type="submit" className="btn-primary" disabled={busyId === 'inbox-reply' || !replyDraft.trim()}>
+                              <Send size={13} />
+                              <span>{busyId === 'inbox-reply' ? 'Sending Reply…' : 'Send Email Reply'}</span>
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Resend Inbound Receiving Webhook Setup Card (for when custom domain is added) */}
+                <div className="admin-panel-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 760 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div className="metric-label" style={{ margin: 0 }}>RESEND INBOUND RECEIVING WEBHOOK (CUSTOM DOMAIN READY)</div>
+                    <span className={`status-pill ${data.inboundWebhookSecretSet ? 'emerald' : 'neutral'}`}>
+                      {data.inboundWebhookSecretSet ? 'WEBHOOK SECRET SIGNED' : 'READY FOR DOMAIN'}
+                    </span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Once you connect your custom domain in Resend, turn on <strong>Receiving</strong> and add a webhook for <code>email.received</code> pointing here so emails sent to <code>support@yourdomain.com</code> land right in this inbox:
+                  </p>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      readOnly
+                      value={`${window.location.origin}/api/webhooks/resend-inbound`}
+                      style={{ fontFamily: 'var(--font-mono)', fontSize: 12, flex: 1, minWidth: 0 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`${window.location.origin}/api/webhooks/resend-inbound`);
+                        flashNotice('Copied Resend Inbound Webhook URL.');
+                      }}
+                    >
+                      <Copy size={13} />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ---- 7. SETTINGS ---- */}
             {section === 'settings' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 680 }}>
                 <form onSubmit={handleSaveSettings} className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1395,24 +1858,35 @@ export function AdminPortal({
                   </div>
 
                   <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                    Automatically emails password reset codes, Paystack receipts, Seller Ship-to-Hub instructions, and tracking updates. Add <code>RESEND_API_KEY</code> (and optional <code>EMAIL_FROM</code>) as encrypted Cloudflare Worker secrets on <strong><code>oction</code></strong> to send live emails.
+                    Sender: <code>{data.emailFrom || 'OCTION™ <onboarding@resend.dev>'}</code> · Sends Welcome, Password Resets, Outbid Alerts, Auction Won (24h), Paystack/Crypto Receipts, Hub Tracking, 90% Payout Released, Drop Broadcasts & Support Replies — with Resend idempotency keys and backoff retries.
                   </p>
 
                   {(data.emailLog || []).length === 0 ? (
                     <div style={{ fontSize: 12, color: 'var(--ink-subtle)', fontFamily: 'var(--font-mono)', padding: 12, border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
-                      No outbound email events logged yet. Trigger Forgot Password or complete a checkout to see live dispatches here.
+                      No outbound email events logged yet. Trigger Forgot Password or send a Test Broadcast to see live dispatches here.
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {(data.emailLog || []).slice(0, 8).map((em) => (
+                      {(data.emailLog || []).slice(0, 10).map((em) => (
                         <div key={em.id} className="ledger-row" style={{ fontSize: 12 }}>
                           <div>
                             <strong style={{ color: 'var(--ink)' }}>{em.subject}</strong>
                             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
                               To: {em.to} · {em.type}
+                              {em.error ? ` · ${em.error}` : ''}
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                            {em.resendId && (
+                              <a
+                                href={`https://resend.com/emails/${em.resendId}?tab=insights`}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-muted)', textDecoration: 'underline' }}
+                              >
+                                Insights
+                              </a>
+                            )}
                             <span className={`status-pill ${em.status === 'sent' ? 'emerald' : em.status === 'failed' ? 'live' : 'neutral'}`} style={{ fontSize: 10 }}>
                               {em.status}
                             </span>

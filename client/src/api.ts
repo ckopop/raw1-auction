@@ -2,6 +2,7 @@ import type {
   ActivityItem,
   AdminOverview,
   AdminSettings,
+  BroadcastRecord,
   ChatComment,
   DeliveryStage,
   Lot,
@@ -14,6 +15,8 @@ import type {
   ShippingAddress,
   SortOption,
   StatusFilter,
+  SupportMessageItem,
+  SupportThread,
   UserAccount,
 } from './types';
 
@@ -265,6 +268,72 @@ export async function adminDeleteLot(lotId: string) {
     method: 'DELETE',
   });
   return handleJson<{ ok: boolean }>(res);
+}
+
+// ---- Marketing Drop Alerts & Broadcasts ----
+export async function subscribeDropAlerts(payload: { email: string; name?: string; source?: string }) {
+  const res = await apiFetch('/api/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ ok: boolean; subscriber: { id: string; email: string; subscribed: boolean } }>(res);
+}
+
+export async function adminSendBroadcast(payload: {
+  subject: string;
+  headline?: string;
+  message: string;
+  lotId?: string | null;
+  testOnly: boolean;
+}) {
+  const res = await apiFetch('/api/admin/broadcasts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ broadcast: BroadcastRecord; emailLive: boolean }>(res);
+}
+
+export async function adminDeleteSubscriber(subscriberId: string) {
+  const res = await apiFetch(`/api/admin/subscribers/${encodeURIComponent(subscriberId)}`, {
+    method: 'DELETE',
+  });
+  return handleJson<{ ok: boolean }>(res);
+}
+
+// ---- Support Inbox ----
+export async function submitSupportMessage(payload: {
+  email: string;
+  name?: string;
+  subject: string;
+  message: string;
+  orderRef?: string;
+}) {
+  const res = await apiFetch('/api/support', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ ok: boolean; threadId: string }>(res);
+}
+
+export async function adminReplySupportThread(threadId: string, text: string) {
+  const res = await apiFetch(`/api/admin/inbox/${encodeURIComponent(threadId)}/reply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  return handleJson<{ thread: SupportThread; message: SupportMessageItem }>(res);
+}
+
+export async function adminUpdateSupportThread(threadId: string, status: 'open' | 'resolved') {
+  const res = await apiFetch(`/api/admin/inbox/${encodeURIComponent(threadId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+  return handleJson<{ thread: SupportThread }>(res);
 }
 
 // ---- Catalogue & Live Floor ----

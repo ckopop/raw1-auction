@@ -48,6 +48,7 @@ import { CertificateModal } from './components/CertificateModal';
 import { OrderTrackingModal } from './components/OrderTrackingModal';
 import { AdminPortal } from './components/AdminPortal';
 import { LegalPage } from './components/LegalPage';
+import { SupportModal } from './components/SupportModal';
 
 const LEGAL_VIEWS = ['terms', 'privacy', 'authenticity', 'refunds'] as const;
 
@@ -135,6 +136,10 @@ export function App() {
   const [checkoutLot, setCheckoutLot] = useState<Lot | null>(null);
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
   const [certificateLot, setCertificateLot] = useState<Lot | null>(null);
+  const [supportModal, setSupportModal] = useState<{ open: boolean; mode: 'alerts' | 'support' }>({
+    open: false,
+    mode: 'alerts',
+  });
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
@@ -869,6 +874,8 @@ export function App() {
           setActiveView(doc);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onOpenDropAlerts={() => setSupportModal({ open: true, mode: 'alerts' })}
+        onOpenSupport={() => setSupportModal({ open: true, mode: 'support' })}
       />
 
       {/* Live Bidding Room Modal */}
@@ -971,6 +978,15 @@ export function App() {
       {/* Verified 1/1 Street COA Certificate */}
       {certificateLot && (
         <CertificateModal lot={certificateLot} onClose={() => setCertificateLot(null)} />
+      )}
+
+      {/* Drop Alerts Opt-In & Support Concierge Modal */}
+      {supportModal.open && (
+        <SupportModal
+          initialMode={supportModal.mode}
+          user={user}
+          onClose={() => setSupportModal((prev) => ({ ...prev, open: false }))}
+        />
       )}
 
       {/* Real-time Toast Alerts */}

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#EFEAE2"/>
+      <stop offset="60%" stop-color="#E4DDD2"/>
+      <stop offset="100%" stop-color="#D7CEC0"/>
+    </linearGradient>
+    <radialGradient id="light" cx="28%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#FFFDF9" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#C8BDB0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="indigoMain" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#1E2C46"/>
+      <stop offset="48%" stop-color="#162136"/>
+      <stop offset="100%" stop-color="#0E1524"/>
+    </linearGradient>
+    <linearGradient id="indigoFold" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#31466E"/>
+      <stop offset="50%" stop-color="#1A2842"/>
+      <stop offset="100%" stop-color="#0B111E"/>
+    </linearGradient>
+    <linearGradient id="plinth" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#DFD7CB"/>
+      <stop offset="50%" stop-color="#D2C8B8"/>
+      <stop offset="100%" stop-color="#BFB3A1"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.045"/></feComponentTransfer>
+    </filter>
+    <filter id="softShadow" x="-20%" y="-10%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+  </defs>
+  <rect width="900" height="1200" fill="url(#wall)"/>
+  <rect width="900" height="1200" fill="url(#light)"/>
+  <!-- Architectural wall niche shadow -->
+  <rect x="75" y="75" width="750" height="1050" fill="none" stroke="#CFC6B8" stroke-width="1.5" opacity="0.65"/>
+  <!-- Soft gallery floor shadow -->
+  <ellipse cx="475" cy="1038" rx="230" ry="32" fill="#2A241E" opacity="0.22" filter="url(#softShadow)"/>
+  <!-- Travertine Plinth -->
+  <polygon points="270,1010 630,1010 660,1200 240,1200" fill="url(#plinth)"/>
+  <line x1="270" y1="1010" x2="630" y2="1010" stroke="#F4EFE7" stroke-width="2" opacity="0.7"/>
+  <!-- Dress form stand -->
+  <rect x="444" y="840" width="12" height="176" fill="#7D6B58"/>
+  <ellipse cx="450" cy="1015" rx="68" ry="12" fill="#5A4D40"/>
+  <!-- Coat silhouette drop shadow -->
+  <path d="M450 225 C390 230 315 275 268 345 L215 620 L270 645 L295 520 L255 925 C345 965 555 965 645 925 L605 520 L635 645 L690 620 L632 345 C585 275 510 230 450 225 Z" fill="#181512" opacity="0.18" transform="translate(26, 22)" filter="url(#softShadow)"/>
+  <!-- Neck/Mannequin finial -->
+  <ellipse cx="450" cy="175" rx="24" ry="16" fill="#C9BFA9"/>
+  <rect x="436" y="182" width="28" height="45" rx="10" fill="#B6AA94"/>
+  <!-- Sleeves -->
+  <path d="M312 292 C265 322 238 420 206 618 L278 634 C300 520 318 445 340 385 Z" fill="url(#indigoFold)"/>
+  <path d="M588 292 C635 322 662 420 694 618 L622 634 C600 520 582 445 560 385 Z" fill="url(#indigoFold)"/>
+  <!-- Main architectural draped coat body -->
+  <path d="M372 222 C335 245 305 280 302 335 L254 918 C345 954 432 958 450 956 C468 958 555 954 646 918 L598 335 C595 280 565 245 528 222 C498 238 402 238 372 222 Z" fill="url(#indigoMain)"/>
+  <!-- Sculptural origami pleated collar & lapel -->
+  <path d="M376 218 L450 382 L322 365 C312 315 335 250 376 218 Z" fill="#2A3D61"/>
+  <path d="M524 218 L450 382 L578 365 C588 315 565 250 524 218 Z" fill="#223250"/>
+  <path d="M392 212 L450 315 L508 212 C480 226 420 226 392 212 Z" fill="#101829"/>
+  <!-- Deep silk pleat folds -->
+  <path d="M450 382 L442 954" stroke="#090E18" stroke-width="5" opacity="0.7"/>
+  <path d="M395 375 L350 942" stroke="#2D4168" stroke-width="3" opacity="0.5"/>
+  <path d="M505 375 L550 942" stroke="#0C1322" stroke-width="3" opacity="0.6"/>
+  <path d="M342 420 L292 925" stroke="#2B3E61" stroke-width="2" opacity="0.35"/>
+  <path d="M558 420 L608 925" stroke="#233352" stroke-width="2" opacity="0.35"/>
+  <!-- 22k Gold hand-stitching couching along lapel & sash -->
+  <path d="M378 228 L448 378 L522 228" fill="none" stroke="#D7AE62" stroke-width="2.2" stroke-dasharray="6 5" opacity="0.88"/>
+  <path d="M312 520 C395 548 505 548 588 520" fill="none" stroke="#0B111D" stroke-width="18" opacity="0.82"/>
+  <path d="M312 520 C395 548 505 548 588 520" fill="none" stroke="#CFA355" stroke-width="1.6" stroke-dasharray="5 6" opacity="0.8"/>
+  <!-- Subtle silk sheen highlights -->
+  <path d="M326 355 C355 480 330 700 302 895" fill="none" stroke="#6B88BA" stroke-width="14" opacity="0.09"/>
+  <path d="M564 355 C540 500 568 720 598 895" fill="none" stroke="#6B88BA" stroke-width="10" opacity="0.07"/>
+  <rect width="900" height="1200" filter="url(#grain)"/>
+</svg>
