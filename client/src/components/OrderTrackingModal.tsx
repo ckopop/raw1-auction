@@ -31,6 +31,7 @@ const STEPS: { id: DeliveryStage; label: string; desc: string }[] = [
 
 const STAGE_INDEX: Record<DeliveryStage, number> = {
   pending_payment: -1,
+  crypto_pending: -1,
   cancelled: -1,
   paid: 0,
   seller_shipped_to_hub: 1,

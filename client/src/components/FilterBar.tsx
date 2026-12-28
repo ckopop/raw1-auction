@@ -1,4 +1,5 @@
-import { Search } from 'lucide-react';
+import { useState } from 'react';
+import { Search, SlidersHorizontal, X } from 'lucide-react';
 import type { SortOption, StatusFilter } from '../types';
 
 interface FilterBarProps {
@@ -16,9 +17,9 @@ interface FilterBarProps {
 }
 
 const STATUS_ITEMS: { id: StatusFilter; label: string }[] = [
-  { id: 'all', label: 'All Drops' },
+  { id: 'all', label: 'All' },
   { id: 'live', label: 'Live' },
-  { id: 'ending-soon', label: 'Closing Fast' },
+  { id: 'ending-soon', label: 'Ending Soon' },
   { id: 'archive', label: 'Sold' },
 ];
 
@@ -33,45 +34,17 @@ export function FilterBar({
   searchQuery,
   onChangeSearch,
   resultCount,
-  liveCount,
 }: FilterBarProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const activeFiltersCount =
+    (statusFilter !== 'all' ? 1 : 0) +
+    (sortBy !== 'curated' ? 1 : 0) +
+    (searchQuery.trim() ? 1 : 0);
+
   return (
-    <section className="filter-section" aria-label="Drop Filters">
-      <div className="filter-top-row">
-        <div>
-          <h2 className="section-heading">LIVE 1-OF-1 FLOOR</h2>
-          <p className="section-sub">
-            {resultCount} RARE {resultCount === 1 ? 'PIECE' : 'PIECES'} SHOWN // {liveCount} LIVE RIGHT NOW
-          </p>
-        </div>
-
-        <div className="filter-controls">
-          <div className="search-box">
-            <Search size={15} />
-            <input
-              type="search"
-              placeholder="Search artist, hoodie, canvas, rug…"
-              value={searchQuery}
-              onChange={(e) => onChangeSearch(e.target.value)}
-            />
-          </div>
-
-          <select
-            className="select-pill"
-            value={sortBy}
-            onChange={(e) => onChangeSort(e.target.value as SortOption)}
-            aria-label="Sort auction drops"
-          >
-            <option value="curated">Sort: Featured Heat</option>
-            <option value="ending-soonest">Sort: Closing Soonest</option>
-            <option value="highest-bid">Sort: Highest Bid</option>
-            <option value="most-active">Sort: Most Hype</option>
-            <option value="newest">Sort: Freshly Dropped</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="chip-row">
+    <section className="filter-section" aria-label="Catalogue Controls">
+      <div className="filter-compact-bar">
         <div className="chip-group">
           {['All', ...categories].map((cat) => (
             <button
@@ -80,26 +53,65 @@ export function FilterBar({
               className={`chip ${selectedCategory === cat ? 'active' : ''}`}
               onClick={() => onSelectCategory(cat)}
             >
-              {cat === 'All' ? 'All Heat' : cat}
+              {cat}
             </button>
           ))}
         </div>
 
-        <div className="status-tabs" role="tablist">
-          {STATUS_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={statusFilter === item.id}
-              className={`status-tab ${statusFilter === item.id ? 'active' : ''}`}
-              onClick={() => onChangeStatus(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <button
+          type="button"
+          className={`filter-toggle-btn ${filtersOpen || activeFiltersCount > 0 ? 'active' : ''}`}
+          onClick={() => setFiltersOpen((o) => !o)}
+          aria-expanded={filtersOpen}
+        >
+          {filtersOpen ? <X size={13} /> : <SlidersHorizontal size={13} />}
+          <span>Filters{activeFiltersCount > 0 ? ` (${activeFiltersCount})` : ''}</span>
+        </button>
       </div>
+
+      {filtersOpen && (
+        <div className="filter-drawer">
+          <div className="search-box">
+            <Search size={14} />
+            <input
+              type="search"
+              placeholder="Search piece, creator, category…"
+              value={searchQuery}
+              onChange={(e) => onChangeSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="status-tabs" role="tablist">
+            {STATUS_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === item.id}
+                className={`status-tab ${statusFilter === item.id ? 'active' : ''}`}
+                onClick={() => onChangeStatus(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            className="select-pill"
+            value={sortBy}
+            onChange={(e) => onChangeSort(e.target.value as SortOption)}
+            aria-label="Sort lots"
+          >
+            <option value="curated">Sort: Curated</option>
+            <option value="ending-soonest">Closing Soonest</option>
+            <option value="highest-bid">Highest Bid</option>
+            <option value="most-active">Most Active</option>
+            <option value="newest">Newest</option>
+          </select>
+
+          <span className="filter-count">{resultCount} lots</span>
+        </div>
+      )}
     </section>
   );
 }

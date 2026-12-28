@@ -2,10 +2,15 @@ import { useRef, useState } from 'react';
 import { Flame, ImagePlus, Upload, X } from 'lucide-react';
 import type { CollectorProfile } from '../types';
 import { compressDropImages, formatBytes } from '../utils/imageCompress';
+import { formatMoney, type CurrencyRates } from '../utils/format';
+import type { DisplayCurrency } from '../types';
+import { Disclosure } from './Disclosure';
 
 interface ConsignModalProps {
   categories: string[];
   collector: CollectorProfile;
+  currency: DisplayCurrency;
+  rates: CurrencyRates;
   onClose: () => void;
   onSubmit: (formData: FormData) => Promise<void>;
 }
@@ -21,6 +26,8 @@ const PRESET_PLATES = [
 export function ConsignModal({
   categories,
   collector,
+  currency,
+  rates,
   onClose,
   onSubmit,
 }: ConsignModalProps) {
@@ -227,7 +234,7 @@ export function ConsignModal({
             </div>
           </div>
 
-          <div className="form-grid-3">
+          <div className="form-grid-2">
             <div className="field">
               <label htmlFor="c-cat">Category</label>
               <select id="c-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -240,78 +247,27 @@ export function ConsignModal({
             </div>
 
             <div className="field">
-              <label htmlFor="c-origin">City / Scene</label>
-              <input
-                id="c-origin"
-                placeholder="e.g. Lagos / Peckham / NYC"
-                value={origin}
-                onChange={(e) => setOrigin(e.target.value)}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="c-year">Year</label>
-              <input id="c-year" value={year} onChange={(e) => setYear(e.target.value)} />
-            </div>
-          </div>
-
-          <div className="form-grid-2">
-            <div className="field">
-              <label htmlFor="c-mat">Materials & Paint</label>
-              <input
-                id="c-mat"
-                placeholder="e.g. 600gsm cotton, Montana spray, oil stick"
-                value={materials}
-                onChange={(e) => setMaterials(e.target.value)}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="c-dim">Sizing or Dimensions</label>
-              <input
-                id="c-dim"
-                placeholder="e.g. Boxy XL / 120 × 100 cm"
-                value={dimensions}
-                onChange={(e) => setDimensions(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor="c-desc">The Story</label>
-            <textarea
-              id="c-desc"
-              rows={3}
-              placeholder="How was it made, where was it painted, why is there only 1 on earth?"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          <div className="form-grid-2">
-            <div className="field">
-              <label htmlFor="c-prov">Origin / Pop-Up Note</label>
-              <input
-                id="c-prov"
-                placeholder="e.g. Painted live at Shoreditch pop-up"
-                value={provenanceNote}
-                onChange={(e) => setProvenanceNote(e.target.value)}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="c-cond">Condition</label>
-              <input
-                id="c-cond"
-                value={condition}
-                onChange={(e) => setCondition(e.target.value)}
-              />
+              <label htmlFor="c-dur">Auction Duration</label>
+              <select
+                id="c-dur"
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(e.target.value)}
+              >
+                <option value="1440">24 Hours (1 Day)</option>
+                <option value="4320">3 Days (Standard)</option>
+                <option value="7200">5 Days (Standard)</option>
+                <option value="10080">7 Days (Standard)</option>
+                <option value="180">3 Hours (Quick Drop)</option>
+                <option value="5">5 Minutes (Flash Test)</option>
+              </select>
             </div>
           </div>
 
           <div className="form-grid-2">
             <div className="field">
-              <label htmlFor="c-start">Starting Bid ($) *</label>
+              <label htmlFor="c-start">
+                Starting Bid (USD · ≈ {formatMoney(numericStart, currency, rates)}) *
+              </label>
               <input
                 id="c-start"
                 type="number"
@@ -323,40 +279,88 @@ export function ConsignModal({
             </div>
 
             <div className="field">
-              <label htmlFor="c-res">Reserve Price (Optional)</label>
+              <label htmlFor="c-origin">City / Origin</label>
               <input
-                id="c-res"
-                type="number"
-                placeholder="Secret minimum"
-                value={reservePrice}
-                onChange={(e) => setReservePrice(e.target.value)}
+                id="c-origin"
+                placeholder="e.g. Lagos / London / NYC"
+                value={origin}
+                onChange={(e) => setOrigin(e.target.value)}
               />
             </div>
           </div>
 
-          <div className="field">
-            <label htmlFor="c-dur">Auction Duration</label>
-            <select
-              id="c-dur"
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(e.target.value)}
-            >
-              <option value="1440">24 Hours (1 Day)</option>
-              <option value="4320">3 Days (Standard)</option>
-              <option value="7200">5 Days (Standard)</option>
-              <option value="10080">7 Days (Standard)</option>
-              <option value="180">3 Hours (Quick Drop)</option>
-              <option value="5">5 Minutes (Flash Test)</option>
-            </select>
-          </div>
+          <Disclosure title="Optional Details & Reserve" meta="Story · Materials · Size · Reserve">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="field">
+                <label htmlFor="c-desc">The Story</label>
+                <textarea
+                  id="c-desc"
+                  rows={2}
+                  placeholder="How was it made and why is it 1-of-1?"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="c-mat">Materials</label>
+                  <input
+                    id="c-mat"
+                    placeholder="e.g. 600gsm cotton, acrylic"
+                    value={materials}
+                    onChange={(e) => setMaterials(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="c-dim">Sizing / Dimensions</label>
+                  <input
+                    id="c-dim"
+                    placeholder="e.g. Boxy XL / 120 × 100 cm"
+                    value={dimensions}
+                    onChange={(e) => setDimensions(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-grid-3">
+                <div className="field">
+                  <label htmlFor="c-res">Reserve Price ($)</label>
+                  <input
+                    id="c-res"
+                    type="number"
+                    placeholder="Optional minimum"
+                    value={reservePrice}
+                    onChange={(e) => setReservePrice(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="c-cond">Condition</label>
+                  <input id="c-cond" value={condition} onChange={(e) => setCondition(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="c-year">Year</label>
+                  <input id="c-year" value={year} onChange={(e) => setYear(e.target.value)} />
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="c-prov">Provenance Note</label>
+                <input
+                  id="c-prov"
+                  placeholder="e.g. Painted live at Lagos pop-up"
+                  value={provenanceNote}
+                  onChange={(e) => setProvenanceNote(e.target.value)}
+                />
+              </div>
+            </div>
+          </Disclosure>
 
           <div className="banner-notice neutral" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <strong>OCTION 10% COMMISSION · SELLER EARNINGS ESTIMATE</strong>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, marginTop: 3 }}>
-                At ${numericStart.toLocaleString()} hammer − 10% fee (${estCommission.toLocaleString()}) ={' '}
-                <strong>You earn ${estNetPayout.toLocaleString()} (90%)</strong> · Buyer pays shipping + handling
-              </div>
+            <div style={{ fontSize: 12 }}>
+              <strong>90% Seller Payout</strong> · Est. net at opening:{' '}
+              <strong>{formatMoney(estNetPayout, currency, rates)}</strong> (10% fee:{' '}
+              {formatMoney(estCommission, currency, rates)})
             </div>
           </div>
 

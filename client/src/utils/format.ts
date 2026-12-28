@@ -1,9 +1,84 @@
+import type { DisplayCurrency, PaymentConfig } from '../types';
+
+export interface CurrencyRates {
+  ngnRate: number;
+  gbpRate: number;
+  eurRate: number;
+  ethUsd?: number;
+  btcUsd?: number;
+}
+
+export const DEFAULT_RATES: CurrencyRates = {
+  ngnRate: 1600,
+  gbpRate: 0.79,
+  eurRate: 0.92,
+  ethUsd: 3200,
+  btcUsd: 95000,
+};
+
+export function ratesFromConfig(cfg?: Partial<PaymentConfig> | null): CurrencyRates {
+  return {
+    ngnRate: cfg?.ngnRate || DEFAULT_RATES.ngnRate,
+    gbpRate: cfg?.gbpRate || DEFAULT_RATES.gbpRate,
+    eurRate: cfg?.eurRate || DEFAULT_RATES.eurRate,
+    ethUsd: cfg?.ethUsd || DEFAULT_RATES.ethUsd,
+    btcUsd: cfg?.btcUsd || DEFAULT_RATES.btcUsd,
+  };
+}
+
+/**
+ * Formats a canonical USD auction price into the active display currency
+ * (Nigerian Naira ₦ is the default primary currency across OCTION™).
+ */
+export function formatMoney(
+  usdAmount: number,
+  currency: DisplayCurrency = 'NGN',
+  rates: CurrencyRates = DEFAULT_RATES
+): string {
+  const safeUsd = Number.isFinite(usdAmount) ? usdAmount : 0;
+  if (currency === 'NGN') {
+    const ngn = Math.round(safeUsd * rates.ngnRate);
+    return `₦${new Intl.NumberFormat('en-NG', { maximumFractionDigits: 0 }).format(ngn)}`;
+  }
+  if (currency === 'GBP') {
+    const gbp = Math.round(safeUsd * rates.gbpRate);
+    return `£${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 }).format(gbp)}`;
+  }
+  if (currency === 'EUR') {
+    const eur = Math.round(safeUsd * rates.eurRate);
+    return `€${new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 }).format(eur)}`;
+  }
+  if (currency === 'USDC') {
+    return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(safeUsd))} USDC`;
+  }
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 0,
+  }).format(safeUsd);
+}
+
+/** Backward-compatible USD formatter (also used for secondary USD subtitles) */
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+export function formatCryptoAmount(
+  usdAmount: number,
+  asset: 'USDC' | 'USDT' | 'ETH' | 'BTC',
+  rates: CurrencyRates = DEFAULT_RATES
+): string {
+  if (asset === 'USDC' || asset === 'USDT') {
+    return `${usdAmount.toFixed(2)} ${asset}`;
+  }
+  if (asset === 'ETH') {
+    return `${(usdAmount / (rates.ethUsd || 3200)).toFixed(5)} ETH`;
+  }
+  return `${(usdAmount / (rates.btcUsd || 95000)).toFixed(6)} BTC`;
 }
 
 export function formatCountdown(endTime: number, now: number): {

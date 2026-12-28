@@ -782,13 +782,8 @@ app.post('/api/webhooks/paystack', (req, res) => {
 app.post('/api/orders/checkout', requireAuth, async (req, res) => {
   try {
     const db = getDb();
-    const { lotId, provider, shippingAddress } = req.body || {};
-    const cfg = getPaymentConfig();
-    const cleanProvider = provider === 'stripe' && cfg.stripeEnabled ? 'stripe' : 'paystack';
-
-    if (provider === 'stripe' && !cfg.stripeEnabled) {
-      return res.status(400).json({ error: 'Paystack is currently the active checkout gateway.' });
-    }
+    const { lotId, provider, currency, cryptoAsset, cryptoNetwork, shippingAddress } = req.body || {};
+    const cfg = getPaymentConfig(db.settings);
 
     const lot = db.lots.find((l) => l.id === lotId);
     if (!lot) return res.status(404).json({ error: 'Drop not found.' });
@@ -812,17 +807,63 @@ app.post('/api/orders/checkout', requireAuth, async (req, res) => {
     order.shippingAddress = validatedAddress.address;
     req.user.savedShippingAddress = validatedAddress.address;
 
-    const originUrl =
-      process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    if (provider === 'crypto') {
+      const asset = ['USDC', 'USDT', 'ETH', 'BTC'].includes(String(cryptoAsset || 'USDC').toUpperCase())
+        ? String(cryptoAsset || 'USDC').toUpperCase()
+        : 'USDC';
+      const network =
+        String(cryptoNetwork || '').trim() ||
+        (asset === 'BTC' ? 'Bitcoin' : asset === 'USDT' ? 'TRC-20' : asset === 'ETH' ? 'Ethereum' : 'Base / Polygon');
+      const walletAddress =
+        asset === 'BTC'
+          ? cfg.cryptoWallets.btc
+          : network.toUpperCase().includes('TRC')
+            ? cfg.cryptoWallets.trc20
+            : cfg.cryptoWallets.evm;
+      const cryptoAmount =
+        asset === 'ETH'
+          ? `${(order.totalUsd / cfg.ethUsd).toFixed(5)} ETH`
+          : asset === 'BTC'
+            ? `${(order.totalUsd / cfg.btcUsd).toFixed(6)} BTC`
+            : `${order.totalUsd.toFixed(2)} ${asset}`;
+      const reference = `OCT-CRY-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+      order.provider = 'crypto';
+      order.mode = 'live';
+      order.reference = reference;
+      order.paymentCurrency = asset;
+      saveDb();
+      return res.json({
+        order,
+        payment: {
+          mode: 'live',
+          provider: 'crypto',
+          reference,
+          checkoutUrl: null,
+          amountUsd: order.totalUsd,
+          amountNgn: order.totalNgn,
+          currency: asset,
+          cryptoAsset: asset,
+          cryptoNetwork: network,
+          cryptoAmount,
+          walletAddress,
+        },
+      });
+    }
 
-    const payment =
-      cleanProvider === 'paystack'
-        ? await initPaystackCheckout({ order, lot, user: req.user, originUrl })
-        : await initStripeCheckout({ order, lot, user: req.user, originUrl });
+    const originUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    const payment = await initPaystackCheckout({
+      order,
+      lot,
+      user: req.user,
+      originUrl,
+      requestedCurrency: currency || 'NGN',
+      rates: { ngnRate: cfg.ngnRate, gbpRate: cfg.gbpRate, eurRate: cfg.eurRate },
+    });
 
-    order.provider = cleanProvider;
+    order.provider = 'paystack';
     order.mode = payment.mode;
     order.reference = payment.reference;
+    order.paymentCurrency = payment.currency;
     saveDb();
 
     res.json({ order, payment });
@@ -845,13 +886,41 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
     }
 
     const provider = req.body?.provider || order.provider || 'paystack';
+
+    if (provider === 'crypto') {
+      const txHash = String(req.body?.cryptoTxHash || '').trim();
+      if (txHash.length < 12) {
+        return res.status(400).json({ error: 'Paste a valid on-chain transaction hash (at least 12 characters).' });
+      }
+      const cfg = getPaymentConfig(db.settings);
+      const asset = ['USDC', 'USDT', 'ETH', 'BTC'].includes(String(req.body?.cryptoAsset || 'USDC').toUpperCase())
+        ? String(req.body?.cryptoAsset || 'USDC').toUpperCase()
+        : 'USDC';
+      const network = String(req.body?.cryptoNetwork || 'Base / Polygon').trim();
+      const amount = String(req.body?.cryptoAmount || `${order.totalUsd.toFixed(2)} ${asset}`).trim();
+      const walletAddress = String(req.body?.walletAddress || cfg.cryptoWallets.evm).trim();
+      const now = Date.now();
+      order.status = 'crypto_pending';
+      order.deliveryStage = 'crypto_pending';
+      order.provider = 'crypto';
+      order.paymentChannel = `${asset} (${network})`;
+      order.cryptoPayment = { asset, network, amount, walletAddress, txHash, submittedAt: now };
+      if (!Array.isArray(order.messages)) order.messages = [];
+      order.messages.push({
+        id: `om-${crypto.randomUUID().slice(0, 8)}`,
+        senderId: req.user.id,
+        senderName: req.user.name,
+        senderRole: 'buyer',
+        text: `Submitted ${asset} (${network}) payment of ${amount}. Tx Hash: ${txHash}. Awaiting Oction Hub on-chain confirmation.`,
+        timestamp: now,
+      });
+      saveDb();
+      broadcast('order_updated', { order });
+      return res.json({ order, lot: sanitizeLotForClient(lot, req.user.id), pendingVerification: true });
+    }
+
     const ref = req.body?.reference || req.body?.sessionId || order.reference;
-
-    const verification =
-      provider === 'paystack'
-        ? await verifyPaystackTransaction(ref)
-        : await verifyStripeSession(ref);
-
+    const verification = await verifyPaystackTransaction(ref);
     if (!verification.verified) {
       return res.status(400).json({ error: 'Payment has not been completed yet.' });
     }
@@ -859,7 +928,7 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
     finalizeOrderPayment(db, {
       order,
       lot,
-      provider,
+      provider: 'paystack',
       mode: verification.mode,
       reference: verification.reference || ref,
       channel: String(req.body?.channel || 'Paystack Card / Transfer'),
@@ -1023,23 +1092,55 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
 app.patch('/api/admin/settings', requireAuth, requireAdmin, (req, res) => {
   const db = getDb();
   const body = req.body || {};
+  const cfg = getPaymentConfig(db.settings);
   const current = {
     commissionPercent: db.settings?.commissionPercent ?? 10,
     hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
     ngnRate: db.settings?.ngnRate ?? Number(process.env.NGN_EXCHANGE_RATE || 1600),
+    gbpRate: db.settings?.gbpRate ?? 0.79,
+    eurRate: db.settings?.eurRate ?? 0.92,
     paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
+    cryptoWallets: cfg.cryptoWallets,
   };
   const comm = Number(body.commissionPercent);
   const ngn = Number(body.ngnRate);
+  const gbp = Number(body.gbpRate);
+  const eur = Number(body.eurRate);
   const winH = Number(body.paymentWindowHours);
+  const cw = body.cryptoWallets || {};
   db.settings = {
     commissionPercent: Number.isFinite(comm) && comm >= 1 && comm <= 30 ? Math.round(comm) : current.commissionPercent,
     hubAddress: body.hubAddress && String(body.hubAddress).trim() ? String(body.hubAddress).trim() : current.hubAddress,
     ngnRate: Number.isFinite(ngn) && ngn >= 100 && ngn <= 10000 ? Math.round(ngn) : current.ngnRate,
+    gbpRate: Number.isFinite(gbp) && gbp > 0.2 && gbp < 3 ? Number(gbp.toFixed(3)) : current.gbpRate,
+    eurRate: Number.isFinite(eur) && eur > 0.2 && eur < 3 ? Number(eur.toFixed(3)) : current.eurRate,
     paymentWindowHours: Number.isFinite(winH) && winH >= 1 && winH <= 168 ? Math.round(winH) : current.paymentWindowHours,
+    cryptoWallets: {
+      evm: cw.evm && String(cw.evm).trim() ? String(cw.evm).trim() : current.cryptoWallets.evm,
+      trc20: cw.trc20 && String(cw.trc20).trim() ? String(cw.trc20).trim() : current.cryptoWallets.trc20,
+      btc: cw.btc && String(cw.btc).trim() ? String(cw.btc).trim() : current.cryptoWallets.btc,
+    },
   };
   saveDb();
   res.json({ settings: db.settings });
+});
+
+app.post('/api/admin/orders/:id/confirm-crypto', requireAuth, requireAdmin, (req, res) => {
+  const db = getDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  const lot = db.lots.find((l) => l.id === order.lotId);
+  if (!lot) return res.status(404).json({ error: 'Associated drop not found.' });
+  finalizeOrderPayment(db, {
+    order,
+    lot,
+    provider: 'crypto',
+    mode: 'live',
+    reference: order.cryptoPayment?.txHash || order.reference,
+    channel: order.paymentChannel || 'Crypto On-Chain',
+    verifiedVia: 'admin_crypto',
+  });
+  res.json({ order, lot: sanitizeLotForClient(lot, req.user.id) });
 });
 
 // Admin Unpaid-Winner Enforcement: Relist Drop (+24h)

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   adminAdvanceOrderStage,
+  adminConfirmCryptoOrder,
   adminDeleteLot,
   adminOfferRunnerUp,
   adminRelistUnpaidOrder,
@@ -108,7 +109,12 @@ export function AdminPortal({
   const [commissionPct, setCommissionPct] = useState('10');
   const [hubAddress, setHubAddress] = useState(paymentConfig.hubAddress);
   const [ngnRate, setNgnRate] = useState(String(paymentConfig.ngnRate));
+  const [gbpRate, setGbpRate] = useState(String(paymentConfig.gbpRate || 0.79));
+  const [eurRate, setEurRate] = useState(String(paymentConfig.eurRate || 0.92));
   const [paymentWindowHours, setPaymentWindowHours] = useState('24');
+  const [walletEvm, setWalletEvm] = useState(paymentConfig.cryptoWallets?.evm || '');
+  const [walletTrc20, setWalletTrc20] = useState(paymentConfig.cryptoWallets?.trc20 || '');
+  const [walletBtc, setWalletBtc] = useState(paymentConfig.cryptoWallets?.btc || '');
 
   const isAdmin = user?.role === 'admin';
 
@@ -125,8 +131,15 @@ export function AdminPortal({
         setCommissionPct(String(res.settings.commissionPercent));
         setHubAddress(res.settings.hubAddress);
         setNgnRate(String(res.settings.ngnRate));
+        if (res.settings.gbpRate) setGbpRate(String(res.settings.gbpRate));
+        if (res.settings.eurRate) setEurRate(String(res.settings.eurRate));
         if (res.settings.paymentWindowHours) {
           setPaymentWindowHours(String(res.settings.paymentWindowHours));
+        }
+        if (res.settings.cryptoWallets) {
+          setWalletEvm(res.settings.cryptoWallets.evm || '');
+          setWalletTrc20(res.settings.cryptoWallets.trc20 || '');
+          setWalletBtc(res.settings.cryptoWallets.btc || '');
         }
       }
     } catch (err) {
@@ -438,6 +451,21 @@ export function AdminPortal({
     }
   }
 
+  async function handleConfirmCrypto(order: OrderRecord) {
+    setBusyId(order.id);
+    setError(null);
+    try {
+      await adminConfirmCryptoOrder(order.id);
+      await load();
+      await onCatalogueMutated();
+      flashNotice(`Confirmed on-chain crypto payment for ${order.lotNumber}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to confirm crypto payment.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     setBusyId('settings');
@@ -447,10 +475,17 @@ export function AdminPortal({
         commissionPercent: Number(commissionPct),
         hubAddress,
         ngnRate: Number(ngnRate),
+        gbpRate: Number(gbpRate),
+        eurRate: Number(eurRate),
         paymentWindowHours: Number(paymentWindowHours),
+        cryptoWallets: {
+          evm: walletEvm.trim(),
+          trc20: walletTrc20.trim(),
+          btc: walletBtc.trim(),
+        },
       });
       await load();
-      flashNotice('Platform settings saved.');
+      flashNotice('Platform settings & crypto wallets saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
@@ -727,7 +762,24 @@ export function AdminPortal({
                                   {ord.deliveryStage.replace(/_/g, ' ')}
                                 </span>
                                 <span className="status-pill neutral">PAYOUT: {ord.payoutStatus}</span>
-                                {ord.status === 'pending_payment' && (
+                                {ord.status === 'crypto_pending' && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', width: '100%' }}>
+                                <div style={{ flex: 1, minWidth: 220, background: 'var(--amber-soft)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                                  <strong>CRYPTO TX:</strong> {ord.cryptoPayment?.amount} ({ord.cryptoPayment?.network}) · Hash: {ord.cryptoPayment?.txHash}
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  disabled={busyId === ord.id}
+                                  onClick={() => handleConfirmCrypto(ord)}
+                                >
+                                  <CheckCircle2 size={14} />
+                                  <span>Confirm On-Chain Crypto Receipt</span>
+                                </button>
+                              </div>
+                            )}
+
+                            {ord.status === 'pending_payment' && (
                                   <span
                                     className={`status-pill ${
                                       (ord.paymentDeadlineAt || ord.createdAt + 86400000) - now <= 0 ? 'live' : 'neutral'
@@ -862,6 +914,23 @@ export function AdminPortal({
                             <button type="button" className="btn-secondary" onClick={() => onOpenOrderTracking(ord)}>
                               Tracking & Delivery Chat ({(ord.messages || []).length})
                             </button>
+
+                            {ord.status === 'crypto_pending' && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', width: '100%' }}>
+                                <div style={{ flex: 1, minWidth: 220, background: 'var(--amber-soft)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                                  <strong>CRYPTO TX:</strong> {ord.cryptoPayment?.amount} ({ord.cryptoPayment?.network}) · Hash: {ord.cryptoPayment?.txHash}
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  disabled={busyId === ord.id}
+                                  onClick={() => handleConfirmCrypto(ord)}
+                                >
+                                  <CheckCircle2 size={14} />
+                                  <span>Confirm On-Chain Crypto Receipt</span>
+                                </button>
+                              </div>
+                            )}
 
                             {ord.status === 'pending_payment' && (
                               <>
@@ -1216,6 +1285,33 @@ export function AdminPortal({
                         value={paymentWindowHours}
                         onChange={(e) => setPaymentWindowHours(e.target.value)}
                       />
+                    </div>
+                  </div>
+
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="set-gbp">GBP Rate (£ per $1)</label>
+                      <input id="set-gbp" type="number" step="0.01" value={gbpRate} onChange={(e) => setGbpRate(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="set-eur">EUR Rate (€ per $1)</label>
+                      <input id="set-eur" type="number" step="0.01" value={eurRate} onChange={(e) => setEurRate(e.target.value)} />
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="set-evm">Crypto Treasury · USDC / USDT / ETH (EVM: Base, Polygon, ETH)</label>
+                    <input id="set-evm" value={walletEvm} onChange={(e) => setWalletEvm(e.target.value)} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+                  </div>
+
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="set-trc">USDT (TRC-20 Tron Wallet)</label>
+                      <input id="set-trc" value={walletTrc20} onChange={(e) => setWalletTrc20(e.target.value)} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="set-btc">Bitcoin (BTC Wallet)</label>
+                      <input id="set-btc" value={walletBtc} onChange={(e) => setWalletBtc(e.target.value)} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
                     </div>
                   </div>
 

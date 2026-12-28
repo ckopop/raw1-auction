@@ -15,7 +15,13 @@ export const DELIVERY_STAGES = [
   'delivered',
 ];
 
-export function getPaymentConfig() {
+export const DEFAULT_CRYPTO_WALLETS = {
+  evm: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+  trc20: 'TX9q7vR5G8pH2kL4mN6sW8yZ3cF5jB9dE2',
+  btc: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
+};
+
+export function getPaymentConfig(settings = null) {
   const stripeEnabled = Boolean(
     process.env.ENABLE_STRIPE === 'true' && process.env.STRIPE_SECRET_KEY
   );
@@ -24,9 +30,18 @@ export function getPaymentConfig() {
     stripeEnabled,
     paystackLive: Boolean(process.env.PAYSTACK_SECRET_KEY),
     paystackCurrency: (process.env.PAYSTACK_CURRENCY || 'NGN').toUpperCase(),
-    ngnRate: DEFAULT_NGN_RATE,
-    commissionRate: COMMISSION_RATE,
-    hubAddress: PLATFORM_HUB_ADDRESS,
+    ngnRate: Number(settings?.ngnRate || DEFAULT_NGN_RATE),
+    gbpRate: Number(settings?.gbpRate || 0.79),
+    eurRate: Number(settings?.eurRate || 0.92),
+    ethUsd: 3200,
+    btcUsd: 95000,
+    commissionRate: settings?.commissionPercent ? Number(settings.commissionPercent) / 100 : COMMISSION_RATE,
+    hubAddress: settings?.hubAddress || PLATFORM_HUB_ADDRESS,
+    cryptoWallets: {
+      evm: settings?.cryptoWallets?.evm || process.env.CRYPTO_WALLET_EVM || DEFAULT_CRYPTO_WALLETS.evm,
+      trc20: settings?.cryptoWallets?.trc20 || process.env.CRYPTO_WALLET_TRC20 || DEFAULT_CRYPTO_WALLETS.trc20,
+      btc: settings?.cryptoWallets?.btc || process.env.CRYPTO_WALLET_BTC || DEFAULT_CRYPTO_WALLETS.btc,
+    },
   };
 }
 
@@ -224,10 +239,24 @@ export async function verifyStripeSession(sessionId) {
   };
 }
 
-export async function initPaystackCheckout({ order, lot, user, originUrl }) {
+export async function initPaystackCheckout({ order, lot, user, originUrl, requestedCurrency = 'NGN', rates = {} }) {
   const secretKey = process.env.PAYSTACK_SECRET_KEY;
-  const currency = (process.env.PAYSTACK_CURRENCY || 'NGN').toUpperCase();
+  const cleanCurrency = ['NGN', 'USD', 'GBP', 'EUR'].includes(String(requestedCurrency || 'NGN').toUpperCase())
+    ? String(requestedCurrency).toUpperCase()
+    : 'NGN';
   const reference = `OCT-PSK-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+
+  const ngnRate = Number(rates.ngnRate || order.ngnRate || DEFAULT_NGN_RATE);
+  const gbpRate = Number(rates.gbpRate || 0.79);
+  const eurRate = Number(rates.eurRate || 0.92);
+  const chargeAmount =
+    cleanCurrency === 'NGN'
+      ? Math.round(order.totalUsd * ngnRate)
+      : cleanCurrency === 'GBP'
+        ? Math.round(order.totalUsd * gbpRate)
+        : cleanCurrency === 'EUR'
+          ? Math.round(order.totalUsd * eurRate)
+          : order.totalUsd;
 
   if (!secretKey) {
     return {
@@ -236,55 +265,63 @@ export async function initPaystackCheckout({ order, lot, user, originUrl }) {
       reference,
       checkoutUrl: null,
       amountUsd: order.totalUsd,
-      amountNgn: order.totalNgn,
-      currency,
+      amountNgn: Math.round(order.totalUsd * ngnRate),
+      chargeAmount,
+      currency: cleanCurrency,
     };
   }
 
-  const chargeAmountMinor =
-    currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
-
-  const res = await fetch('https://api.paystack.co/transaction/initialize', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      email: user.email,
-      amount: chargeAmountMinor,
-      currency,
-      reference,
-      callback_url: `${originUrl}/?payment=success&provider=paystack&orderId=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(reference)}`,
-      metadata: {
-        orderId: order.id,
-        lotId: lot.id,
-        lotNumber: lot.lotNumber,
-        certificateId: lot.certificateId,
-        buyerPaddle: user.paddle,
-        sellerPayoutUsd: order.sellerPayoutUsd,
-        commissionUsd: order.commissionUsd,
-        recipientName: order.shippingAddress?.fullName || user.name,
-        recipientPhone: order.shippingAddress?.phone || '',
-        shippingCity: order.shippingAddress?.city || '',
-        shippingCountry: order.shippingAddress?.country || '',
+  // Paystack supports NGN directly everywhere; try requested foreign currency first and fall back to NGN settlement if merchant account is NGN-only
+  const attemptInit = async (curr, amt) => {
+    const res = await fetch('https://api.paystack.co/transaction/initialize', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/json',
       },
-    }),
-  });
+      body: JSON.stringify({
+        email: user.email,
+        amount: Math.round(amt * 100),
+        currency: curr,
+        reference: curr === cleanCurrency ? reference : `${reference}-NGN`,
+        callback_url: `${originUrl}/?payment=success&provider=paystack&orderId=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(curr === cleanCurrency ? reference : `${reference}-NGN`)}`,
+        metadata: {
+          orderId: order.id,
+          lotId: lot.id,
+          lotNumber: lot.lotNumber,
+          certificateId: lot.certificateId,
+          buyerPaddle: user.paddle,
+          requestedCurrency: cleanCurrency,
+          sellerPayoutUsd: order.sellerPayoutUsd,
+          commissionUsd: order.commissionUsd,
+          recipientName: order.shippingAddress?.fullName || user.name,
+          recipientPhone: order.shippingAddress?.phone || '',
+          shippingCity: order.shippingAddress?.city || '',
+          shippingCountry: order.shippingAddress?.country || '',
+        },
+      }),
+    });
+    const data = await res.json();
+    return { ok: res.ok && Boolean(data?.status), data, curr, amt };
+  };
 
-  const data = await res.json();
-  if (!res.ok || !data?.status) {
-    throw new Error(data?.message || 'Paystack transaction initialization failed.');
+  let initRes = await attemptInit(cleanCurrency, chargeAmount);
+  if (!initRes.ok && cleanCurrency !== 'NGN') {
+    initRes = await attemptInit('NGN', Math.round(order.totalUsd * ngnRate));
+  }
+  if (!initRes.ok) {
+    throw new Error(initRes.data?.message || 'Paystack transaction initialization failed.');
   }
 
   return {
     mode: 'live',
     provider: 'paystack',
-    reference: data.data.reference,
-    checkoutUrl: data.data.authorization_url,
+    reference: initRes.data.data.reference,
+    checkoutUrl: initRes.data.data.authorization_url,
     amountUsd: order.totalUsd,
-    amountNgn: order.totalNgn,
-    currency,
+    amountNgn: Math.round(order.totalUsd * ngnRate),
+    chargeAmount: initRes.amt,
+    currency: initRes.curr,
   };
 }
 

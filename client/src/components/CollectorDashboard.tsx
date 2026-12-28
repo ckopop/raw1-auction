@@ -16,9 +16,10 @@ import {
   Share2,
   Truck,
 } from 'lucide-react';
-import type { Lot, OrderRecord, UserAccount } from '../types';
-import { formatCountdown, formatCurrency } from '../utils/format';
+import type { DisplayCurrency, Lot, OrderRecord, UserAccount } from '../types';
+import { formatCountdown, formatMoney, type CurrencyRates } from '../utils/format';
 import { buildDropUrl, copyDropLink, getWhatsAppShareUrl } from '../utils/share';
+import { Disclosure } from './Disclosure';
 import { LotCard } from './LotCard';
 
 interface CollectorDashboardProps {
@@ -26,6 +27,8 @@ interface CollectorDashboardProps {
   lots: Lot[];
   orders: OrderRecord[];
   now: number;
+  currency: DisplayCurrency;
+  rates: CurrencyRates;
   user: UserAccount | null;
   onOpenLot: (lot: Lot) => void;
   onToggleWatch: (lotId: string) => void;
@@ -44,6 +47,8 @@ export function CollectorDashboard({
   lots,
   orders,
   now,
+  currency,
+  rates,
   user,
   onOpenLot,
   onToggleWatch,
@@ -109,6 +114,8 @@ export function CollectorDashboard({
                 key={lot.id}
                 lot={lot}
                 now={now}
+                currency={currency}
+                rates={rates}
                 collectorId={user.id}
                 onOpen={onOpenLot}
                 onToggleWatch={onToggleWatch}
@@ -210,61 +217,49 @@ export function CollectorDashboard({
         </button>
       </div>
 
-      {/* Seller Earnings Summary & Active/Sold/Unsold Filter */}
+      {/* Collapsible Seller Earnings & Payout Bank */}
       {subTab === 'consigned' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 22 }}>
-          <div className="hero-metrics">
-            <div>
-              <div className="metric-label">Released Payouts (90% Net)</div>
-              <div className="metric-value" style={{ color: 'var(--lime)' }}>
-                {formatCurrency(sellerReleasedNet)}
-              </div>
-              <div className="metric-sub">After 10% Oction commission</div>
-            </div>
-            <div>
-              <div className="metric-label">Pending Hub Delivery Payout</div>
-              <div className="metric-value">{formatCurrency(sellerHeldNet)}</div>
-              <div className="metric-sub">Releases when buyer receives piece</div>
-            </div>
-            <div>
-              <div className="metric-label">Est. Live Earnings (90% Net)</div>
-              <div className="metric-value">{formatCurrency(sellerPotentialNet)}</div>
-              <div className="metric-sub">Based on current active high bids</div>
-            </div>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 10,
-              padding: '12px 16px',
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)',
-            }}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 22 }}>
+          <Disclosure
+            title="Seller Earnings & Payout Bank"
+            meta={`Released ${formatMoney(sellerReleasedNet, currency, rates)} · Held ${formatMoney(sellerHeldNet, currency, rates)}`}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-              <Building2 size={16} color="var(--ink-muted)" />
-              {user.payoutDetails?.accountNumber ? (
-                <span>
-                  <strong>Payout Bank Active:</strong> {user.payoutDetails.bankName} · ••••
-                  {user.payoutDetails.accountNumber.slice(-4)} ({user.payoutDetails.currency})
-                </span>
-              ) : (
-                <span style={{ color: 'var(--ink-muted)' }}>
-                  Add your bank payout details so Oction can settle your 90% earnings as soon as Hub delivers.
-                </span>
-              )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="hero-metrics">
+                <div>
+                  <div className="metric-label">Released (90% Net)</div>
+                  <div className="metric-value">{formatMoney(sellerReleasedNet, currency, rates)}</div>
+                </div>
+                <div>
+                  <div className="metric-label">Held in Escrow</div>
+                  <div className="metric-value">{formatMoney(sellerHeldNet, currency, rates)}</div>
+                </div>
+                <div>
+                  <div className="metric-label">Est. Live Net</div>
+                  <div className="metric-value">{formatMoney(sellerPotentialNet, currency, rates)}</div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                  <Building2 size={15} color="var(--ink-muted)" />
+                  {user.payoutDetails?.accountNumber ? (
+                    <span>
+                      <strong>{user.payoutDetails.bankName}</strong> · ••••
+                      {user.payoutDetails.accountNumber.slice(-4)} ({user.payoutDetails.currency})
+                    </span>
+                  ) : (
+                    <span style={{ color: 'var(--ink-muted)' }}>No payout bank saved yet.</span>
+                  )}
+                </div>
+                {onOpenProfile && (
+                  <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 11.5 }} onClick={onOpenProfile}>
+                    {user.payoutDetails?.accountNumber ? 'Edit Payout Bank' : 'Add Payout Details'}
+                  </button>
+                )}
+              </div>
             </div>
-            {onOpenProfile && (
-              <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 11.5 }} onClick={onOpenProfile}>
-                {user.payoutDetails?.accountNumber ? 'Edit Payout Bank' : 'Add Payout Details'}
-              </button>
-            )}
-          </div>
+          </Disclosure>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {(['all', 'live', 'sold', 'unsold'] as const).map((st) => (
@@ -316,6 +311,8 @@ export function CollectorDashboard({
                 <LotCard
                   lot={lot}
                   now={now}
+                  currency={currency}
+                  rates={rates}
                   collectorId={user.id}
                   onOpen={onOpenLot}
                   onToggleWatch={onToggleWatch}
@@ -361,7 +358,7 @@ export function CollectorDashboard({
                           <CheckCircle2 size={13} />
                           <span>
                             {(matchingOrder?.deliveryStage || 'paid').replace(/_/g, ' ').toUpperCase()} ·{' '}
-                            {formatCurrency(matchingOrder?.totalUsd || lot.currentBid)}
+                            {formatMoney(matchingOrder?.totalUsd || lot.currentBid, currency, rates)}
                           </span>
                         </div>
                         {matchingOrder && (
@@ -393,7 +390,8 @@ export function CollectorDashboard({
                   <div
                     style={{
                       background: 'var(--surface)',
-                      border: '2px solid var(--border)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 'var(--radius-sm)',
                       padding: '10px 12px',
                       fontFamily: 'var(--font-mono)',
                       fontSize: 11.5,
@@ -403,14 +401,14 @@ export function CollectorDashboard({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <DollarSign size={13} color="var(--lime)" />
-                        Net Earnings (90%):
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)' }}>
+                        <DollarSign size={12} />
+                        Net (90%):
                       </span>
-                      <strong style={{ color: 'var(--lime)' }}>{formatCurrency(netSellerEst)}</strong>
+                      <strong style={{ color: 'var(--emerald)' }}>{formatMoney(netSellerEst, currency, rates)}</strong>
                     </div>
-                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                      Hammer {formatCurrency(lot.currentBid)} − 10% Oction fee ({formatCurrency(commEst)})
+                    <div style={{ fontSize: 10.5, color: 'var(--ink-subtle)' }}>
+                      Fee (10%): {formatMoney(commEst, currency, rates)}
                     </div>
                     <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
                       <button

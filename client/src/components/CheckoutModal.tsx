@@ -2,8 +2,13 @@ import { useState } from 'react';
 import {
   Award,
   Building2,
+  Check,
   CheckCircle2,
+  Clock,
+  Coins,
+  Copy,
   CreditCard,
+  Globe,
   Lock,
   ShieldCheck,
   Smartphone,
@@ -11,7 +16,8 @@ import {
 } from 'lucide-react';
 import { confirmOrderPayment, startOrderCheckout } from '../api';
 import type { Lot, OrderRecord, PaymentConfig, UserAccount } from '../types';
-import { formatCurrency } from '../utils/format';
+import { formatCryptoAmount, formatMoney, ratesFromConfig } from '../utils/format';
+import { Disclosure } from './Disclosure';
 
 interface CheckoutModalProps {
   lot: Lot;
@@ -22,6 +28,17 @@ interface CheckoutModalProps {
   onClose: () => void;
 }
 
+type PaymentRail = 'ngn' | 'fx' | 'crypto';
+type ForeignCurrency = 'USD' | 'GBP' | 'EUR';
+type CryptoAsset = 'USDC' | 'USDT' | 'ETH' | 'BTC';
+
+const CRYPTO_NETWORKS: Record<CryptoAsset, string[]> = {
+  USDC: ['Base', 'Polygon', 'Ethereum (ERC-20)'],
+  USDT: ['TRC-20 (Tron)', 'Ethereum (ERC-20)', 'Polygon'],
+  ETH: ['Ethereum', 'Base'],
+  BTC: ['Bitcoin'],
+};
+
 export function CheckoutModal({
   lot,
   user,
@@ -30,11 +47,20 @@ export function CheckoutModal({
   onOpenCertificate,
   onClose,
 }: CheckoutModalProps) {
-  const [paystackChannel, setPaystackChannel] = useState<'card' | 'transfer' | 'ussd'>('card');
-
+  const rates = ratesFromConfig(paymentConfig);
   const saved = user.savedShippingAddress;
 
-  // Shipping address (auto-prefilled from saved profile address if present)
+  // Payment Rail (Naira is Primary!)
+  const [rail, setRail] = useState<PaymentRail>('ngn');
+  const [fxCurrency, setFxCurrency] = useState<ForeignCurrency>('USD');
+  const [cryptoAsset, setCryptoAsset] = useState<CryptoAsset>('USDC');
+  const [cryptoNetwork, setCryptoNetwork] = useState<string>('Base');
+  const [cryptoTxHash, setCryptoTxHash] = useState('');
+  const [copiedWallet, setCopiedWallet] = useState(false);
+
+  const [paystackChannel, setPaystackChannel] = useState<'card' | 'transfer' | 'ussd'>('card');
+
+  // Shipping address
   const [fullName, setFullName] = useState(saved?.fullName || user.name);
   const [phone, setPhone] = useState(saved?.phone || '');
   const [line1, setLine1] = useState(saved?.line1 || '');
@@ -48,21 +74,26 @@ export function CheckoutModal({
   );
   const [deliveryNotes, setDeliveryNotes] = useState(saved?.deliveryNotes || '');
 
-  // Sandbox card inputs (used only when PAYSTACK_SECRET_KEY is not configured in .env)
+  // Sandbox card inputs (only used if PAYSTACK_SECRET_KEY is not set)
   const [cardNumber, setCardNumber] = useState('4084 0840 8408 4081');
   const [cardExpiry, setCardExpiry] = useState('08 / 29');
   const [cardCvc, setCardCvc] = useState('408');
 
-  const [step, setStep] = useState<'shipping' | 'pay' | 'success'>('shipping');
+  const [step, setStep] = useState<'setup' | 'pay_fiat' | 'pay_crypto' | 'crypto_submitted' | 'success'>('setup');
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [paymentSession, setPaymentSession] = useState<{
     mode: 'live' | 'sandbox';
-    provider: 'stripe' | 'paystack';
+    provider: 'stripe' | 'paystack' | 'crypto';
     reference: string;
     checkoutUrl: string | null;
     amountUsd: number;
     amountNgn?: number;
+    chargeAmount?: number;
     currency: string;
+    cryptoAsset?: CryptoAsset;
+    cryptoNetwork?: string;
+    cryptoAmount?: string;
+    walletAddress?: string;
   } | null>(null);
   const [paidLot, setPaidLot] = useState<Lot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -73,21 +104,24 @@ export function CheckoutModal({
   const handlingFeeUsd = subtotalUsd <= 120 ? 3 : subtotalUsd <= 450 ? 4 : 8;
   const shippingUsd = actualShippingUsd + handlingFeeUsd;
   const totalUsd = subtotalUsd + shippingUsd;
-  const totalNgn = Math.round(totalUsd * paymentConfig.ngnRate);
 
-  const formatNgn = (amt: number) =>
-    `₦${new Intl.NumberFormat('en-NG', { maximumFractionDigits: 0 }).format(amt)}`;
+  const primaryTotalLabel =
+    rail === 'ngn'
+      ? formatMoney(totalUsd, 'NGN', rates)
+      : rail === 'fx'
+        ? formatMoney(totalUsd, fxCurrency, rates)
+        : formatCryptoAmount(totalUsd, cryptoAsset, rates);
 
   async function handleContinueToPayment(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     const digitsOnly = phone.replace(/\D/g, '');
     if (!fullName.trim() || !line1.trim() || !city.trim() || !stateRegion.trim() || !country.trim()) {
-      setError('Complete all required delivery fields so Oction Hub can ship your 1-of-1 piece.');
+      setError('Complete your delivery address so Oction Hub can ship your piece.');
       return;
     }
     if (digitsOnly.length < 7) {
-      setError('Enter a valid phone / WhatsApp number (at least 7 digits) for courier delivery.');
+      setError('Enter a valid phone / WhatsApp number (at least 7 digits).');
       return;
     }
 
@@ -95,7 +129,10 @@ export function CheckoutModal({
     try {
       const res = await startOrderCheckout({
         lotId: lot.id,
-        provider: 'paystack',
+        provider: rail === 'crypto' ? 'crypto' : 'paystack',
+        currency: rail === 'ngn' ? 'NGN' : rail === 'fx' ? fxCurrency : undefined,
+        cryptoAsset: rail === 'crypto' ? cryptoAsset : undefined,
+        cryptoNetwork: rail === 'crypto' ? cryptoNetwork : undefined,
         shippingAddress: {
           fullName: fullName.trim(),
           phone: phone.trim(),
@@ -111,21 +148,25 @@ export function CheckoutModal({
       setOrder(res.order);
       setPaymentSession(res.payment);
 
-      // If live PAYSTACK_SECRET_KEY is configured, redirect straight to Paystack Checkout
+      if (rail === 'crypto') {
+        setStep('pay_crypto');
+        return;
+      }
+
       if (res.payment.mode === 'live' && res.payment.checkoutUrl) {
         window.location.href = res.payment.checkoutUrl;
         return;
       }
 
-      setStep('pay');
+      setStep('pay_fiat');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start Paystack checkout.');
+      setError(err instanceof Error ? err.message : 'Unable to start checkout.');
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleConfirmSandboxPayment(e: React.FormEvent) {
+  async function handleConfirmSandboxFiat(e: React.FormEvent) {
     e.preventDefault();
     if (!order || !paymentSession) return;
     setError(null);
@@ -133,10 +174,10 @@ export function CheckoutModal({
     try {
       const channelLabel =
         paystackChannel === 'transfer'
-          ? 'Paystack Instant Bank Transfer (NGN)'
+          ? `Paystack Bank Transfer (${paymentSession.currency})`
           : paystackChannel === 'ussd'
-            ? 'Paystack USSD (*737# / GTB / Access)'
-            : `Paystack Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '4081'}`;
+            ? `Paystack USSD (${paymentSession.currency})`
+            : `Paystack Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '4081'} (${paymentSession.currency})`;
 
       const res = await confirmOrderPayment(order.id, {
         provider: 'paystack',
@@ -149,7 +190,37 @@ export function CheckoutModal({
       setStep('success');
       onPaid(res.order, res.lot);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Paystack verification failed.');
+      setError(err instanceof Error ? err.message : 'Payment verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSubmitCryptoTx(e: React.FormEvent) {
+    e.preventDefault();
+    if (!order || !paymentSession) return;
+    setError(null);
+    if (cryptoTxHash.trim().length < 12) {
+      setError('Paste the on-chain transaction hash (TxID) from your wallet.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await confirmOrderPayment(order.id, {
+        provider: 'crypto',
+        reference: paymentSession.reference,
+        cryptoTxHash: cryptoTxHash.trim(),
+        cryptoAsset: paymentSession.cryptoAsset || cryptoAsset,
+        cryptoNetwork: paymentSession.cryptoNetwork || cryptoNetwork,
+        cryptoAmount: paymentSession.cryptoAmount,
+        walletAddress: paymentSession.walletAddress,
+      });
+      setOrder(res.order);
+      setPaidLot(res.lot);
+      setStep('crypto_submitted');
+      onPaid(res.order, res.lot);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not submit crypto receipt.');
     } finally {
       setLoading(false);
     }
@@ -161,228 +232,306 @@ export function CheckoutModal({
         <div className="modal-header">
           <div>
             <span className="eyebrow">
-              <Lock size={12} />
-              <span>PAYSTACK 1/1 CHECKOUT</span>
+              <Lock size={11} />
+              <span>SETTLEMENT · {lot.lotNumber}</span>
             </span>
-            <h2
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 25,
-                margin: '6px 0 0',
-                fontWeight: 800,
-                textTransform: 'uppercase',
-              }}
-            >
-              {step === 'success' ? 'PAYMENT LOCKED · PIECE IS YOURS' : `Settle ${lot.lotNumber}`}
+            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, margin: '6px 0 0', fontWeight: 700, textTransform: 'uppercase' }}>
+              {step === 'success'
+                ? 'Payment Confirmed'
+                : step === 'crypto_submitted'
+                  ? 'Crypto Receipt Submitted'
+                  : 'Complete Purchase'}
             </h2>
           </div>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
-            <X size={18} />
+            <X size={17} />
           </button>
         </div>
 
         <div className="form-body">
-          {/* Piece & Breakdown Summary */}
-          <div
-            style={{
-              display: 'flex',
-              gap: 14,
-              alignItems: 'center',
-              background: 'var(--surface-alt)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)',
-              padding: 14,
-            }}
-          >
-            <img
-              src={lot.imageUrl}
-              alt={lot.title}
-              style={{ width: 64, height: 84, objectFit: 'cover', border: '1px solid var(--border)', borderRadius: 4 }}
-            />
-            <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                {lot.lotNumber} · {lot.certificateId}
-              </div>
-              <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 800, textTransform: 'uppercase' }}>
+          {/* Compact Piece & Total Summary */}
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 13 }}>
+            <img src={lot.imageUrl} alt={lot.title} style={{ width: 54, height: 70, objectFit: 'cover', borderRadius: 4, border: '1px solid var(--border)' }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 14.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {lot.title}
               </div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-                Final Bid {formatCurrency(subtotalUsd)} + Shipping ({formatCurrency(actualShippingUsd)}) + Handling ({formatCurrency(handlingFeeUsd)})
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                Includes Hub inspection & delivery
               </div>
             </div>
-            <div style={{ textAlign: 'right' }}>
-              <div className="metric-label">Paystack Total</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 18, fontWeight: 700 }}>
-                {formatNgn(totalNgn)}
+            <div style={{ textAlign: 'right', flexShrink: 0 }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 17, fontWeight: 700 }}>
+                {primaryTotalLabel}
               </div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
-                {formatCurrency(totalUsd)} USD
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-subtle)' }}>
+                {rail === 'ngn' ? formatMoney(totalUsd, 'USD', rates) : formatMoney(totalUsd, 'NGN', rates)}
               </div>
             </div>
           </div>
 
-          {step === 'shipping' && (
+          {step === 'setup' && (
             <form onSubmit={handleContinueToPayment} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-              {/* Paystack Active Gateway Banner */}
-              <div className="gateway-card selected paystack" style={{ cursor: 'default' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <strong style={{ fontSize: 16, letterSpacing: '0.03em' }}>PAYSTACK CHECKOUT</strong>
-                  <span className="status-pill emerald" style={{ fontSize: 10 }}>
-                    {paymentConfig.paystackLive ? 'LIVE GATEWAY' : 'TEST SANDBOX'}
-                  </span>
-                </div>
-                <span style={{ fontSize: 12, fontWeight: 600 }}>
-                  Platform-Controlled Delivery · Seller ships to Oction Hub → Inspection → Tracked Delivery
-                </span>
-                <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13 }}>
-                  TOTAL: {formatNgn(totalNgn)} ({formatCurrency(totalUsd)} USD)
-                </span>
-              </div>
-
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="sh-name">Recipient Full Name *</label>
-                  <input id="sh-name" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="sh-phone">Phone / WhatsApp *</label>
-                  <input
-                    id="sh-phone"
-                    type="tel"
-                    required
-                    placeholder="+234 801 234 5678 / +44 7700 900123"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="sh-line1">Street Address *</label>
-                <input
-                  id="sh-line1"
-                  required
-                  placeholder="22 Admiralty Way, Lekki Phase 1 / 14 Redchurch Street"
-                  value={line1}
-                  onChange={(e) => setLine1(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="sh-line2">Apartment, Suite, or Landmark (Optional)</label>
-                <input
-                  id="sh-line2"
-                  placeholder="Flat 4B, Estate Gate, or nearest landmark"
-                  value={line2}
-                  onChange={(e) => setLine2(e.target.value)}
-                />
-              </div>
-
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="sh-city">City *</label>
-                  <input id="sh-city" required value={city} onChange={(e) => setCity(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="sh-state">State / County / Region *</label>
-                  <input
-                    id="sh-state"
-                    required
-                    placeholder="Lagos State / Greater London / NY"
-                    value={stateRegion}
-                    onChange={(e) => setStateRegion(e.target.value)}
-                  />
+              {/* 3 Payment Rails: Naira (Primary) · Foreign Currency · Crypto */}
+              <div>
+                <div className="metric-label" style={{ marginBottom: 8 }}>PAYMENT METHOD</div>
+                <div className="rail-tabs">
+                  <button
+                    type="button"
+                    className={`rail-tab ${rail === 'ngn' ? 'active' : ''}`}
+                    onClick={() => setRail('ngn')}
+                  >
+                    <CreditCard size={14} />
+                    <span>₦ Naira</span>
+                    <small>Main</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-tab ${rail === 'fx' ? 'active' : ''}`}
+                    onClick={() => setRail('fx')}
+                  >
+                    <Globe size={14} />
+                    <span>Foreign</span>
+                    <small>USD · GBP · EUR</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-tab ${rail === 'crypto' ? 'active' : ''}`}
+                    onClick={() => setRail('crypto')}
+                  >
+                    <Coins size={14} />
+                    <span>Crypto</span>
+                    <small>USDC · USDT · BTC</small>
+                  </button>
                 </div>
               </div>
 
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="sh-country">Country *</label>
-                  <input id="sh-country" required value={country} onChange={(e) => setCountry(e.target.value)} />
+              {rail === 'fx' && (
+                <div className="quick-steps" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                  {(['USD', 'GBP', 'EUR'] as ForeignCurrency[]).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`step-btn ${fxCurrency === c ? 'selected' : ''}`}
+                      onClick={() => setFxCurrency(c)}
+                    >
+                      {c} · {formatMoney(totalUsd, c, rates)}
+                    </button>
+                  ))}
                 </div>
-                <div className="field">
-                  <label htmlFor="sh-postal">Postal / ZIP Code (Optional)</label>
-                  <input
-                    id="sh-postal"
-                    placeholder="106104 / E2 7DD / 10001"
-                    value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                  />
-                </div>
-              </div>
+              )}
 
-              <div className="field">
-                <label htmlFor="sh-notes">Courier Delivery Notes (Optional)</label>
-                <input
-                  id="sh-notes"
-                  placeholder="Call on arrival, leave with security, etc."
-                  value={deliveryNotes}
-                  onChange={(e) => setDeliveryNotes(e.target.value)}
-                />
-              </div>
+              {rail === 'crypto' && (
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label>Crypto Asset</label>
+                    <select
+                      value={cryptoAsset}
+                      onChange={(e) => {
+                        const next = e.target.value as CryptoAsset;
+                        setCryptoAsset(next);
+                        setCryptoNetwork(CRYPTO_NETWORKS[next][0]);
+                      }}
+                    >
+                      <option value="USDC">USDC (Stablecoin)</option>
+                      <option value="USDT">USDT (Tether)</option>
+                      <option value="ETH">ETH (Ethereum)</option>
+                      <option value="BTC">BTC (Bitcoin)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Network</label>
+                    <select value={cryptoNetwork} onChange={(e) => setCryptoNetwork(e.target.value)}>
+                      {CRYPTO_NETWORKS[cryptoAsset].map((net) => (
+                        <option key={net} value={net}>{net}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Fee breakdown tucked inside a clean dropdown */}
+              <Disclosure title="Fee & Hub Shipping Breakdown" meta={primaryTotalLabel}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--ink-muted)' }}>Hammer Price</span>
+                    <span>{formatMoney(subtotalUsd, rail === 'fx' ? fxCurrency : 'NGN', rates)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--ink-muted)' }}>Tracked Courier</span>
+                    <span>{formatMoney(actualShippingUsd, rail === 'fx' ? fxCurrency : 'NGN', rates)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--ink-muted)' }}>Hub Inspection & Packaging</span>
+                    <span>{formatMoney(handlingFeeUsd, rail === 'fx' ? fxCurrency : 'NGN', rates)}</span>
+                  </div>
+                </div>
+              </Disclosure>
+
+              {/* Shipping Address (collapsed if already saved, open if empty) */}
+              <Disclosure
+                title="Delivery Address"
+                meta={line1 ? `${city}, ${country}` : 'Required'}
+                defaultOpen={!saved?.line1}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="sh-name">Recipient Name *</label>
+                      <input id="sh-name" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="sh-phone">Phone / WhatsApp *</label>
+                      <input id="sh-phone" type="tel" required placeholder="+234 / +44 …" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="sh-line1">Street Address *</label>
+                    <input id="sh-line1" required placeholder="22 Admiralty Way, Lekki Phase 1" value={line1} onChange={(e) => setLine1(e.target.value)} />
+                  </div>
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="sh-city">City *</label>
+                      <input id="sh-city" required value={city} onChange={(e) => setCity(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="sh-state">State / Region *</label>
+                      <input id="sh-state" required placeholder="Lagos State / London" value={stateRegion} onChange={(e) => setStateRegion(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="sh-country">Country *</label>
+                      <input id="sh-country" required value={country} onChange={(e) => setCountry(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="sh-postal">Postal Code (Optional)</label>
+                      <input id="sh-postal" value={postalCode} onChange={(e) => setPostalCode(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="sh-line2">Apt / Landmark (Optional)</label>
+                      <input id="sh-line2" value={line2} onChange={(e) => setLine2(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="sh-notes">Courier Note (Optional)</label>
+                      <input id="sh-notes" value={deliveryNotes} onChange={(e) => setDeliveryNotes(e.target.value)} />
+                    </div>
+                  </div>
+                </div>
+              </Disclosure>
 
               {error && <div className="banner-notice live">{error}</div>}
 
               <button type="submit" className="btn-primary" disabled={loading} style={{ width: '100%' }}>
-                <Lock size={15} />
+                <Lock size={14} />
                 <span>
                   {loading
-                    ? 'CONNECTING TO PAYSTACK…'
-                    : paymentConfig.paystackLive
-                      ? `PROCEED TO PAYSTACK (${formatNgn(totalNgn)})`
-                      : `CONTINUE TO PAYSTACK PAYMENT`}
+                    ? 'Preparing Settlement…'
+                    : rail === 'crypto'
+                      ? `Continue with ${cryptoAsset} (${primaryTotalLabel})`
+                      : `Pay ${primaryTotalLabel} via Paystack`}
                 </span>
               </button>
             </form>
           )}
 
-          {step === 'pay' && paymentSession && (
-            <form onSubmit={handleConfirmSandboxPayment} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-              <div className="banner-notice amber">
-                <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+          {step === 'pay_crypto' && paymentSession && (
+            <form onSubmit={handleSubmitCryptoTx} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="banner-notice neutral">
+                <Coins size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                 <div>
-                  <strong>PAYSTACK TEST SANDBOX</strong> · Ref{' '}
-                  <code style={{ fontFamily: 'var(--font-mono)' }}>{paymentSession.reference}</code>. Drop your{' '}
-                  <code>PAYSTACK_SECRET_KEY</code> into <code>.env</code> anytime to switch to live Paystack charges.
+                  Send exactly <strong>{paymentSession.cryptoAmount}</strong> on{' '}
+                  <strong>{paymentSession.cryptoNetwork}</strong> to the Oction Treasury address below, then paste your transaction hash.
                 </div>
               </div>
 
+              <div className="field">
+                <label>Oction {paymentSession.cryptoAsset} Wallet ({paymentSession.cryptoNetwork})</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    readOnly
+                    value={paymentSession.walletAddress || ''}
+                    style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, flex: 1, minWidth: 0 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(paymentSession.walletAddress || '');
+                      setCopiedWallet(true);
+                      setTimeout(() => setCopiedWallet(false), 2000);
+                    }}
+                  >
+                    {copiedWallet ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedWallet ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="tx-hash">Transaction Hash / TxID *</label>
+                <input
+                  id="tx-hash"
+                  required
+                  placeholder="0x… or blockchain transaction ID"
+                  value={cryptoTxHash}
+                  onChange={(e) => setCryptoTxHash(e.target.value)}
+                  style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                />
+              </div>
+
+              {error && <div className="banner-notice live">{error}</div>}
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" className="btn-secondary" onClick={() => setStep('setup')}>
+                  Back
+                </button>
+                <button type="submit" className="btn-primary" disabled={loading} style={{ flex: 1 }}>
+                  <ShieldCheck size={14} />
+                  <span>{loading ? 'Submitting…' : 'Submit On-Chain Receipt'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === 'crypto_submitted' && order && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="banner-notice amber">
+                <Clock size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                <div>
+                  <strong>On-Chain Receipt Submitted</strong>
+                  <div style={{ fontSize: 12.5, marginTop: 4 }}>
+                    Oction Hub is verifying your {order.cryptoPayment?.asset} transfer ({order.cryptoPayment?.amount}). Once confirmed, your 1/1 Certificate unlocks and the seller ships to Hub.
+                  </div>
+                </div>
+              </div>
+              <button type="button" className="btn-primary" onClick={onClose} style={{ width: '100%' }}>
+                Done
+              </button>
+            </div>
+          )}
+
+          {step === 'pay_fiat' && paymentSession && (
+            <form onSubmit={handleConfirmSandboxFiat} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="quick-steps" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                <button
-                  type="button"
-                  className={`step-btn ${paystackChannel === 'card' ? 'selected' : ''}`}
-                  onClick={() => setPaystackChannel('card')}
-                >
-                  <CreditCard size={13} style={{ display: 'inline', marginRight: 5 }} />
-                  Card
+                <button type="button" className={`step-btn ${paystackChannel === 'card' ? 'selected' : ''}`} onClick={() => setPaystackChannel('card')}>
+                  <CreditCard size={12} style={{ display: 'inline', marginRight: 4 }} />Card
                 </button>
-                <button
-                  type="button"
-                  className={`step-btn ${paystackChannel === 'transfer' ? 'selected' : ''}`}
-                  onClick={() => setPaystackChannel('transfer')}
-                >
-                  <Building2 size={13} style={{ display: 'inline', marginRight: 5 }} />
-                  Bank Transfer
+                <button type="button" className={`step-btn ${paystackChannel === 'transfer' ? 'selected' : ''}`} onClick={() => setPaystackChannel('transfer')}>
+                  <Building2 size={12} style={{ display: 'inline', marginRight: 4 }} />Transfer
                 </button>
-                <button
-                  type="button"
-                  className={`step-btn ${paystackChannel === 'ussd' ? 'selected' : ''}`}
-                  onClick={() => setPaystackChannel('ussd')}
-                >
-                  <Smartphone size={13} style={{ display: 'inline', marginRight: 5 }} />
-                  USSD
+                <button type="button" className={`step-btn ${paystackChannel === 'ussd' ? 'selected' : ''}`} onClick={() => setPaystackChannel('ussd')}>
+                  <Smartphone size={12} style={{ display: 'inline', marginRight: 4 }} />USSD
                 </button>
               </div>
 
               {paystackChannel === 'card' && (
                 <>
                   <div className="field">
-                    <label htmlFor="cc-num">Paystack Test Card Number</label>
-                    <input
-                      id="cc-num"
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(e.target.value)}
-                    />
+                    <label htmlFor="cc-num">Card Number</label>
+                    <input id="cc-num" value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} />
                   </div>
                   <div className="form-grid-2">
                     <div className="field">
@@ -397,121 +546,46 @@ export function CheckoutModal({
                 </>
               )}
 
-              {paystackChannel === 'transfer' && (
-                <div
-                  style={{
-                    border: '2.5px dashed var(--border)',
-                    padding: 16,
-                    background: 'var(--surface-alt)',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 12.5,
-                  }}
-                >
-                  <div>BANK: PAYSTACK-TITAN (TEST)</div>
-                  <div>ACCOUNT NO: 9901 4482 10</div>
-                  <div>AMOUNT: {formatNgn(totalNgn)}</div>
-                  <div style={{ marginTop: 6, color: 'var(--ink-muted)' }}>
-                    Click below once transfer is sent to verify instantly.
-                  </div>
-                </div>
-              )}
-
-              {paystackChannel === 'ussd' && (
-                <div
-                  style={{
-                    border: '2.5px dashed var(--border)',
-                    padding: 16,
-                    background: 'var(--surface-alt)',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 12.5,
-                  }}
-                >
-                  <div>DIAL CODE: *737*000*8841# (TEST)</div>
-                  <div>AMOUNT: {formatNgn(totalNgn)}</div>
-                  <div style={{ marginTop: 6, color: 'var(--ink-muted)' }}>
-                    Supports GTBank, Access, Zenith, UBA & Kuda via Paystack.
-                  </div>
-                </div>
-              )}
-
               {error && <div className="banner-notice live">{error}</div>}
 
               <div style={{ display: 'flex', gap: 10 }}>
-                <button type="button" className="btn-secondary" onClick={() => setStep('shipping')}>
+                <button type="button" className="btn-secondary" onClick={() => setStep('setup')}>
                   Back
                 </button>
                 <button type="submit" className="btn-primary" disabled={loading} style={{ flex: 1 }}>
-                  <Lock size={15} />
-                  <span>
-                    {loading ? 'VERIFYING WITH PAYSTACK…' : `PAY ${formatNgn(totalNgn)} WITH PAYSTACK`}
-                  </span>
+                  <Lock size={14} />
+                  <span>{loading ? 'Verifying…' : `Pay ${primaryTotalLabel}`}</span>
                 </button>
               </div>
             </form>
           )}
 
           {step === 'success' && order && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, textAlign: 'center' }}>
-              <div className="banner-notice emerald" style={{ textAlign: 'left' }}>
-                <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: 1 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="banner-notice emerald">
+                <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
                 <div>
-                  <strong>PAYMENT VERIFIED VIA PAYSTACK!</strong>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, marginTop: 4 }}>
-                    ORDER: {order.id} · REF: {order.reference}
+                  <strong>Payment Confirmed</strong>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, marginTop: 3 }}>
+                    ORDER {order.id} · REF {order.reference}
                   </div>
                 </div>
               </div>
-
-              <div
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: 16,
-                  textAlign: 'left',
-                  fontSize: 13,
-                  background: 'var(--surface-alt)',
-                }}
-              >
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, marginBottom: 6, color: 'var(--ink-subtle)' }}>
-                  DISPATCHING FROM OCTION HUB TO:
-                </div>
-                <div>
-                  <strong>{order.shippingAddress?.fullName}</strong>
-                  {order.shippingAddress?.phone && ` · ${order.shippingAddress.phone}`}
-                </div>
-                <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>
-                  {[
-                    order.shippingAddress?.line1,
-                    order.shippingAddress?.line2,
-                    order.shippingAddress?.city,
-                    order.shippingAddress?.state,
-                    order.shippingAddress?.postalCode,
-                    order.shippingAddress?.country,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}
-                </div>
-                {order.shippingAddress?.deliveryNotes && (
-                  <div style={{ fontSize: 12, color: 'var(--ink-subtle)', marginTop: 4 }}>
-                    Note: {order.shippingAddress.deliveryNotes}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+              <div style={{ display: 'flex', gap: 10 }}>
                 <button
                   type="button"
                   className="btn-primary"
+                  style={{ flex: 1 }}
                   onClick={() => {
                     onClose();
                     onOpenCertificate(paidLot || lot);
                   }}
                 >
-                  <Award size={15} />
-                  <span>Open Verified 1/1 COA</span>
+                  <Award size={14} />
+                  <span>View 1/1 Certificate</span>
                 </button>
                 <button type="button" className="btn-secondary" onClick={onClose}>
-                  Back to Floor
+                  Close
                 </button>
               </div>
             </div>

@@ -4,27 +4,24 @@ import {
   Award,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
   CreditCard,
   Gavel,
   Heart,
   LogIn,
-  MessageSquare,
   Send,
   Share2,
   ShieldCheck,
-  Sparkles,
   Truck,
-  Users,
   X,
   ZoomIn,
 } from 'lucide-react';
-import type { Lot, ReactionKey, UserAccount } from '../types';
+import type { DisplayCurrency, Lot, ReactionKey, UserAccount } from '../types';
 import {
   formatCountdown,
-  formatCurrency,
+  formatMoney,
   formatRelativeTime,
+  type CurrencyRates,
 } from '../utils/format';
 import {
   buildDropUrl,
@@ -33,14 +30,17 @@ import {
   getXShareUrl,
   triggerNativeOrCopyShare,
 } from '../utils/share';
+import { Disclosure } from './Disclosure';
 
 interface LotRoomModalProps {
   lot: Lot;
   now: number;
+  currency: DisplayCurrency;
+  rates: CurrencyRates;
   collector: UserAccount | null;
   onClose: () => void;
   onRequireAuth: (reason: string) => void;
-  onSubmitBid: (lotId: string, amount: number, mode: 'manual' | 'proxy') => Promise<void>;
+  onSubmitBid: (lotId: string, amountUsd: number, mode: 'manual' | 'proxy') => Promise<void>;
   onToggleWatch: (lotId: string) => void;
   onSimulateRival: (lotId: string) => Promise<void>;
   onSendChat: (lotId: string, text: string) => Promise<void>;
@@ -51,36 +51,52 @@ interface LotRoomModalProps {
 }
 
 const HYPE_BUTTONS: { key: ReactionKey; emoji: string; label: string }[] = [
-  { key: 'fire', emoji: '🔥', label: 'FIRE' },
-  { key: 'grail', emoji: '💀', label: 'GRAIL' },
-  { key: 'cop', emoji: '⚡', label: 'COP' },
-  { key: 'crown', emoji: '👑', label: 'KING' },
+  { key: 'fire', emoji: '🔥', label: 'Fire' },
+  { key: 'grail', emoji: '💀', label: 'Grail' },
+  { key: 'cop', emoji: '⚡', label: 'Cop' },
+  { key: 'crown', emoji: '👑', label: 'Crown' },
 ];
+
+function getCurrencyMultiplier(currency: DisplayCurrency, rates: CurrencyRates): number {
+  if (currency === 'NGN') return rates.ngnRate;
+  if (currency === 'GBP') return rates.gbpRate;
+  if (currency === 'EUR') return rates.eurRate;
+  return 1;
+}
+
+function getCurrencySymbol(currency: DisplayCurrency): string {
+  if (currency === 'NGN') return '₦';
+  if (currency === 'GBP') return '£';
+  if (currency === 'EUR') return '€';
+  return '$';
+}
 
 export function LotRoomModal({
   lot,
   now,
+  currency,
+  rates,
   collector,
   onClose,
   onRequireAuth,
   onSubmitBid,
   onToggleWatch,
-  onSimulateRival,
   onSendChat,
   onSendReaction,
   onOpenCheckout,
   onOpenCertificate,
   onDropShared,
 }: LotRoomModalProps) {
+  const mult = getCurrencyMultiplier(currency, rates);
+  const symbol = getCurrencySymbol(currency);
+
   const [mode, setMode] = useState<'manual' | 'proxy'>('manual');
-  const [bidAmount, setBidAmount] = useState<string>(String(lot.nextMinimumBid));
+  const [bidInput, setBidInput] = useState<string>(String(Math.round(lot.nextMinimumBid * mult)));
   const [submitting, setSubmitting] = useState(false);
-  const [simulating, setSimulating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [feedTab, setFeedTab] = useState<'bids' | 'chat'>('bids');
 
   const photos = lot.images && lot.images.length > 0 ? lot.images : [lot.imageUrl];
   const currentPhoto = photos[activePhotoIdx] || lot.imageUrl;
@@ -97,11 +113,8 @@ export function LotRoomModal({
   const isPaid = lot.paymentStatus === 'paid';
 
   useEffect(() => {
-    const parsed = Number(bidAmount);
-    if (!Number.isFinite(parsed) || parsed < lot.nextMinimumBid) {
-      setBidAmount(String(lot.nextMinimumBid));
-    }
-  }, [lot.nextMinimumBid, lot.id]);
+    setBidInput(String(Math.round(lot.nextMinimumBid * mult)));
+  }, [lot.nextMinimumBid, lot.id, currency, mult]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -112,7 +125,7 @@ export function LotRoomModal({
   }, [onClose]);
 
   const inc = lot.minIncrement;
-  const quickAmounts = [
+  const quickUsdAmounts = [
     lot.nextMinimumBid,
     lot.nextMinimumBid + inc,
     lot.nextMinimumBid + inc * 2,
@@ -122,34 +135,23 @@ export function LotRoomModal({
   async function handlePlaceBid(e: React.FormEvent) {
     e.preventDefault();
     if (!collector) {
-      onRequireAuth(`Sign in or create a RAW1 account to drop a bid on ${lot.lotNumber}.`);
+      onRequireAuth(`Sign in to place a bid on ${lot.lotNumber}.`);
       return;
     }
     setError(null);
-    const num = Math.round(Number(bidAmount));
-    if (!Number.isFinite(num) || num <= 0) {
-      setError('Enter a valid bid number.');
+    const entered = Number(bidInput.replace(/,/g, ''));
+    if (!Number.isFinite(entered) || entered <= 0) {
+      setError('Enter a valid bid amount.');
       return;
     }
+    const usdAmount = Math.max(lot.nextMinimumBid, Math.round(entered / mult));
     setSubmitting(true);
     try {
-      await onSubmitBid(lot.id, num, mode);
+      await onSubmitBid(lot.id, usdAmount, mode);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to place bid.');
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function handleSimulateClick() {
-    setError(null);
-    setSimulating(true);
-    try {
-      await onSimulateRival(lot.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not simulate rival bid.');
-    } finally {
-      setSimulating(false);
     }
   }
 
@@ -166,7 +168,7 @@ export function LotRoomModal({
   async function handleChatSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!collector) {
-      onRequireAuth('Sign in to drop a message in the live floor chat.');
+      onRequireAuth('Sign in to message in the auction room.');
       return;
     }
     const clean = chatText.trim();
@@ -187,7 +189,7 @@ export function LotRoomModal({
       onDropShared?.(lot, url);
       setTimeout(() => setCopiedLink(false), 2400);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   }
 
@@ -212,77 +214,59 @@ export function LotRoomModal({
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="lot-number-tag">{lot.lotNumber}</span>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 700, textTransform: 'uppercase' }}>
-              {lot.category} // {lot.edition}
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+              {lot.category} · 1 OF 1
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               type="button"
               className="btn-secondary"
               onClick={handleQuickShare}
-              style={{ padding: '7px 13px' }}
-              title="Share direct link to this drop"
+              style={{ padding: '7px 12px', fontSize: 11.5 }}
             >
-              {copiedLink ? <Check size={14} /> : <Share2 size={14} />}
-              <span>{copiedLink ? 'Link Copied!' : 'Share Drop'}</span>
+              {copiedLink ? <Check size={13} /> : <Share2 size={13} />}
+              <span>{copiedLink ? 'Copied' : 'Share'}</span>
             </button>
             <button
               type="button"
               className="btn-secondary"
               onClick={() => onToggleWatch(lot.id)}
-              style={{ padding: '7px 13px' }}
+              style={{ padding: '7px 12px', fontSize: 11.5 }}
             >
               <Heart
-                size={14}
-                color={lot.isWatching ? 'var(--red)' : 'currentColor'}
-                fill={lot.isWatching ? 'var(--red)' : 'none'}
+                size={13}
+                color={lot.isWatching ? 'var(--live)' : 'currentColor'}
+                fill={lot.isWatching ? 'var(--live)' : 'none'}
               />
-              <span>{lot.isWatching ? 'Saved' : 'Save'} ({lot.watcherCount})</span>
+              <span>{lot.isWatching ? 'Saved' : 'Save'}</span>
             </button>
-            <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close room">
-              <X size={18} />
+            <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+              <X size={17} />
             </button>
           </div>
         </div>
 
         <div className="room-layout">
-          {/* Left column: Artwork & Piece Breakdown */}
+          {/* Left: Artwork + Essential Title + Collapsible Dossiers */}
           <div className="room-left">
             <div
               className={`room-artwork-frame ${zoomed ? 'zoomed' : ''}`}
               onClick={() => setZoomed((z) => !z)}
-              title="Click to zoom in"
+              title="Click to zoom"
             >
               <img src={currentPhoto} alt={lot.title} />
-              <div
-                style={{
-                  position: 'absolute',
-                  bottom: 12,
-                  right: 12,
-                  background: 'rgba(12,12,14,0.82)',
-                  color: '#f3f1ec',
-                  border: '1px solid rgba(255,255,255,0.16)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  padding: '5px 10px',
-                  borderRadius: 4,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <ZoomIn size={13} />
-                <span>{zoomed ? 'CLICK TO RESET' : 'ZOOM IN'}</span>
-              </div>
+              <span className="zoom-hint">
+                <ZoomIn size={12} />
+                <span>{zoomed ? 'Reset' : 'Zoom'}</span>
+              </span>
             </div>
 
             {photos.length > 1 && (
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {photos.map((src, idx) => (
                   <button
                     key={`${src}-${idx}`}
@@ -293,515 +277,330 @@ export function LotRoomModal({
                     }}
                     style={{
                       padding: 0,
-                      border: activePhotoIdx === idx ? '3px solid var(--lime)' : '2px solid var(--border)',
-                      boxShadow: activePhotoIdx === idx ? '3px 3px 0 var(--lime)' : 'none',
-                      width: 62,
-                      height: 78,
+                      border: activePhotoIdx === idx ? '1.5px solid var(--ink)' : '1px solid var(--border)',
+                      borderRadius: 4,
+                      width: 54,
+                      height: 68,
                       overflow: 'hidden',
-                      background: '#141416',
+                      background: 'var(--surface-alt)',
                     }}
                   >
-                    <img src={src} alt={`View ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={src} alt={`Angle ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   </button>
                 ))}
               </div>
             )}
 
             <div>
-              <h2
-                style={{
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 30,
-                  fontWeight: 800,
-                  textTransform: 'uppercase',
-                  lineHeight: 1.06,
-                  margin: '0 0 8px',
-                }}
-              >
-                {lot.title}
-              </h2>
-              <p style={{ margin: '0 0 14px', fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                BY {lot.creator.toUpperCase()} · {lot.origin.toUpperCase()} ({lot.year})
-              </p>
-              <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.65, color: 'var(--ink)' }}>
-                {lot.description}
+              <h2 className="room-lot-title">{lot.title}</h2>
+              <p className="room-lot-creator">
+                {lot.creator} · {lot.origin} ({lot.year})
               </p>
             </div>
 
-            <div className="dossier-block">
-              <h3 className="dossier-title">THE SPECS & 1/1 AUTHENTICITY</h3>
-              <dl className="spec-grid">
-                <div className="spec-item">
-                  <dt>Materials</dt>
-                  <dd>{lot.materials}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Fit / Dimensions</dt>
-                  <dd>{lot.dimensions}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Condition</dt>
-                  <dd>{lot.condition}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Verified 1/1 Tag</dt>
-                  <dd style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                    <ShieldCheck
-                      size={13}
-                      color="var(--emerald)"
-                      style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }}
-                    />
-                    {lot.certificateId}
-                  </dd>
-                </div>
-              </dl>
-            </div>
+            {/* Collapsible Secondary Information */}
+            <div className="disclosure-stack">
+              <Disclosure title="Piece Details & Specifications" meta={lot.condition.split('—')[0].trim()}>
+                <p style={{ margin: '0 0 14px', fontSize: 13.5, lineHeight: 1.65, color: 'var(--ink-muted)' }}>
+                  {lot.description}
+                </p>
+                <dl className="spec-grid">
+                  <div className="spec-item">
+                    <dt>Materials</dt>
+                    <dd>{lot.materials}</dd>
+                  </div>
+                  <div className="spec-item">
+                    <dt>Dimensions</dt>
+                    <dd>{lot.dimensions}</dd>
+                  </div>
+                  <div className="spec-item">
+                    <dt>Condition</dt>
+                    <dd>{lot.condition}</dd>
+                  </div>
+                  <div className="spec-item">
+                    <dt>Certificate</dt>
+                    <dd style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                      <ShieldCheck size={12} color="var(--emerald)" style={{ display: 'inline', marginRight: 5, verticalAlign: '-2px' }} />
+                      {lot.certificateId}
+                    </dd>
+                  </div>
+                </dl>
+              </Disclosure>
 
-            <div className="dossier-block">
-              <h3 className="dossier-title">DROP STORY & HISTORY</h3>
-              <ul className="provenance-list">
-                {lot.provenance.map((step, i) => (
-                  <li key={`${step.year}-${i}`}>
-                    <span className="prov-year">{step.year}</span>
-                    <span>{step.event}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="dossier-block" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, color: 'var(--ink-muted)' }}>
-              <Truck size={18} color="#ff3b1f" style={{ flexShrink: 0, marginTop: 2 }} />
-              <div>
-                <strong style={{ color: 'var(--ink)' }}>DROP SHIPPING:</strong> {lot.shippingNote}
-              </div>
+              <Disclosure title="Provenance & Hub Delivery" meta="Verified 1/1">
+                <ul className="provenance-list" style={{ marginBottom: 14 }}>
+                  {lot.provenance.map((step, idx) => (
+                    <li key={idx}>
+                      <span className="prov-year">{step.year}</span>
+                      <span style={{ color: 'var(--ink-muted)' }}>{step.event}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                  <Truck size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{lot.shippingNote}</span>
+                </div>
+              </Disclosure>
             </div>
           </div>
 
-          {/* Right column: Live Bidding Console & Real-Time Ledger */}
+          {/* Right: Essential Bidding Console + Collapsible Activity */}
           <div className="room-right">
             <div className="console-box">
               <div className="console-price-row">
                 <div>
                   <div className="metric-label">
-                    {lot.status === 'sold'
-                      ? 'Final Hammer'
-                      : lot.bidCount > 0
-                        ? 'Current High Bid'
-                        : 'Opening Bid'}
+                    {lot.status === 'sold' ? 'Hammer Price' : lot.bidCount > 0 ? 'Current Bid' : 'Starting Bid'}
                   </div>
-                  <div className="console-big-price">{formatCurrency(lot.currentBid)}</div>
-                  <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                    {lot.status === 'live' ? (
-                      lot.reserveMet ? (
-                        <span className="status-pill emerald">RESERVE MET</span>
-                      ) : (
-                        <span className="status-pill amber">RESERVE LOCKED</span>
-                      )
-                    ) : (
-                      <span className={`status-pill ${lot.status === 'sold' ? 'emerald' : 'neutral'}`}>
-                        {lot.status === 'sold' ? 'COPPED · SOLD' : 'CLOSED'}
-                      </span>
-                    )}
-                    <span className="status-pill neutral">
-                      {lot.bidCount} {lot.bidCount === 1 ? 'BID' : 'BIDS'}
-                    </span>
+                  <div className="console-big-price">{formatMoney(lot.currentBid, currency, rates)}</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-subtle)', marginTop: 4 }}>
+                    {lot.bidCount} {lot.bidCount === 1 ? 'bid' : 'bids'} · {lot.reserveMet ? 'Reserve met' : 'Reserve not met'}
                   </div>
                 </div>
 
                 <div style={{ textAlign: 'right' }}>
-                  <div className="metric-label">
-                    {lot.status === 'live' ? 'Closes In' : 'Status'}
-                  </div>
-                  <div
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 22,
-                      fontWeight: 700,
-                      color: countdown.urgent && lot.status === 'live' ? 'var(--red)' : 'var(--ink)',
-                    }}
-                  >
+                  <div className="metric-label">{lot.status === 'live' ? 'Closes In' : 'Status'}</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 17, fontWeight: 700, color: countdown.urgent ? 'var(--live)' : 'var(--ink)' }}>
                     {lot.status === 'live' ? countdown.text : lot.status.toUpperCase()}
-                  </div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
-                    <Clock size={11} style={{ display: 'inline', verticalAlign: '-1px' }} /> 2M SNIPE SHIELD
-                    {lot.extensionsCount > 0 && ` · EXT ×${lot.extensionsCount}`}
                   </div>
                 </div>
               </div>
 
-              {isWinner && collector && (
+              {isLeading && lot.status === 'live' && (
                 <div className="banner-notice emerald">
-                  <Award size={18} style={{ flexShrink: 0 }} />
-                  <div style={{ flex: 1 }}>
-                    <strong>BIG W, TAG {collector.paddle}!</strong> You locked down this 1-of-1 piece for{' '}
-                    {formatCurrency(lot.currentBid)}.
-                    <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      {!isPaid ? (
-                        <button
-                          type="button"
-                          className="btn-bronze"
-                          style={{ padding: '8px 14px', fontSize: 12 }}
-                          onClick={() => onOpenCheckout(lot)}
-                        >
-                          <CreditCard size={14} />
-                          <span>Pay with Paystack</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          style={{ padding: '7px 14px', fontSize: 12 }}
-                          onClick={() => onOpenCertificate(lot)}
-                        >
-                          <Award size={14} />
-                          <span>PAID ({lot.paymentProvider?.toUpperCase()}) · Open 1/1 COA</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {lot.status === 'live' && isLeading && collector && (
-                <div className="banner-notice emerald">
-                  <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div>
-                    <strong>YOU HOLD THE CROWN (TAG {collector.paddle}).</strong>
-                    {lot.myMaxBid ? (
-                      <span>
-                        {' '}
-                        Auto-bid shield active up to <strong>{formatCurrency(lot.myMaxBid)}</strong>.
-                      </span>
-                    ) : (
-                      <span> Turn on Auto-Bid below if you want the floor to defend you automatically.</span>
-                    )}
+                    You hold the highest bid
+                    {lot.myMaxBid ? ` (Auto-max ${formatMoney(lot.myMaxBid, currency, rates)})` : ''}.
                   </div>
-                </div>
-              )}
-
-              {lot.status === 'live' && !collector && (
-                <div className="banner-notice amber">
-                  <LogIn size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-                  <div style={{ flex: 1 }}>
-                    <strong>Sign in to drop bids or set Auto-Bid on this 1-of-1 auction.</strong>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ padding: '6px 12px', fontSize: 11.5 }}
-                    onClick={() => onRequireAuth(`Sign in or create an account to bid on ${lot.lotNumber}.`)}
-                  >
-                    Sign In
-                  </button>
                 </div>
               )}
 
               {isOutbid && (
                 <div className="banner-notice live">
-                  <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-                  <div>
-                    <strong>YOU GOT OUTBID!</strong> TAG {lot.leadingPaddle} stole the lead at{' '}
-                    {formatCurrency(lot.currentBid)}. Minimum to take it back:{' '}
-                    <strong>{formatCurrency(lot.nextMinimumBid)}</strong>.
-                  </div>
+                  <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div>You were outbid. Place a higher bid to reclaim the lead.</div>
                 </div>
               )}
 
-              {lot.status === 'live' && isSeller && (
-                <div className="banner-notice amber" style={{ flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                    <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+              {lot.status === 'live' ? (
+                isSeller ? (
+                  <div className="banner-notice amber">
+                    <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                     <div>
-                      <strong>THIS IS YOUR LISTING (SELLER VIEW).</strong> Sellers cannot bid on their own piece. Track live bids, answer questions in Floor Chat, and check your 90% net payout ({formatCurrency(Math.round(lot.currentBid * 0.9))} at current bid).
+                      <strong>Your listing.</strong> Sellers cannot bid on their own pieces. Share the link below to invite bidders.
                     </div>
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, width: '100%' }}>
+                ) : (
+                  <form onSubmit={handlePlaceBid} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div className="mode-switch">
+                      <button
+                        type="button"
+                        className={`mode-btn ${mode === 'manual' ? 'active' : ''}`}
+                        onClick={() => setMode('manual')}
+                      >
+                        Place Bid
+                      </button>
+                      <button
+                        type="button"
+                        className={`mode-btn ${mode === 'proxy' ? 'active' : ''}`}
+                        onClick={() => setMode('proxy')}
+                      >
+                        Auto-Bid Max
+                      </button>
+                    </div>
+
+                    <div className="quick-steps">
+                      {quickUsdAmounts.map((usdAmt) => {
+                        const displayVal = Math.round(usdAmt * mult);
+                        return (
+                          <button
+                            key={usdAmt}
+                            type="button"
+                            className={`step-btn ${Number(bidInput) === displayVal ? 'selected' : ''}`}
+                            onClick={() => setBidInput(String(displayVal))}
+                          >
+                            {formatMoney(usdAmt, currency, rates)}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="bid-input-row">
+                      <div className="currency-input-wrap">
+                        <span>{symbol}</span>
+                        <input
+                          type="number"
+                          min={Math.round(lot.nextMinimumBid * mult)}
+                          step="1"
+                          value={bidInput}
+                          onChange={(e) => setBidInput(e.target.value)}
+                          aria-label="Bid amount"
+                        />
+                      </div>
+                      <button type="submit" className="btn-primary" disabled={submitting}>
+                        {collector ? <Gavel size={14} /> : <LogIn size={14} />}
+                        <span>
+                          {submitting
+                            ? 'Placing…'
+                            : !collector
+                              ? 'Sign In to Bid'
+                              : mode === 'proxy'
+                                ? 'Set Max'
+                                : 'Bid Now'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {error && <div className="banner-notice live">{error}</div>}
+                  </form>
+                )
+              ) : isWinner ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {!isPaid ? (
                     <button
                       type="button"
                       className="btn-primary"
-                      style={{ padding: '7px 12px', fontSize: 11.5 }}
-                      onClick={handleCopyShareLink}
+                      style={{ width: '100%' }}
+                      onClick={() => onOpenCheckout(lot)}
                     >
-                      {copiedLink ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copiedLink ? 'Drop Link Copied!' : 'Copy Drop Link'}</span>
+                      <CreditCard size={15} />
+                      <span>Proceed to Checkout ({formatMoney(lot.currentBid, currency, rates)})</span>
                     </button>
-                    <a
-                      href={getWhatsAppShareUrl(lot)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-secondary"
-                      style={{ padding: '7px 12px', fontSize: 11.5, textDecoration: 'none' }}
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ width: '100%' }}
+                      onClick={() => onOpenCertificate(lot)}
                     >
-                      <span>WhatsApp</span>
-                    </a>
-                    <a
-                      href={getXShareUrl(lot)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-secondary"
-                      style={{ padding: '7px 12px', fontSize: 11.5, textDecoration: 'none' }}
-                    >
-                      <span>Post on X</span>
-                    </a>
-                  </div>
+                      <Award size={15} />
+                      <span>Open Verified 1/1 Certificate</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="banner-notice neutral">
+                  <span>
+                    {lot.status === 'sold'
+                      ? `Sold for ${formatMoney(lot.currentBid, currency, rates)}.`
+                      : 'Auction closed without meeting reserve.'}
+                  </span>
                 </div>
               )}
+            </div>
 
-              {lot.status === 'live' && !isSeller && (
-                <form onSubmit={handlePlaceBid} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-                  <div className="mode-switch">
-                    <button
-                      type="button"
-                      className={`mode-btn ${mode === 'manual' ? 'active' : ''}`}
-                      onClick={() => setMode('manual')}
-                    >
-                      Direct Bid
-                    </button>
-                    <button
-                      type="button"
-                      className={`mode-btn ${mode === 'proxy' ? 'active' : ''}`}
-                      onClick={() => setMode('proxy')}
-                    >
-                      Auto-Bid (Proxy)
-                    </button>
-                  </div>
+            {/* Collapsible Activity & Share Dropdowns */}
+            <div className="disclosure-stack">
+              <Disclosure title="Bid History" meta={`${lot.bidCount} bids`}>
+                <div className="ledger-list">
+                  {orderedBids.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                      No bids yet. Opening bid is {formatMoney(lot.startingPrice, currency, rates)}.
+                    </div>
+                  ) : (
+                    orderedBids.map((b, idx) => (
+                      <div key={b.id} className={`ledger-row ${collector && b.bidderId === collector.id ? 'mine' : ''}`}>
+                        <div>
+                          <span className="ledger-paddle">{b.paddle}</span>
+                          <span style={{ fontWeight: idx === 0 ? 700 : 500 }}>{b.bidderName}</span>
+                        </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                            {formatMoney(b.amount, currency, rates)}
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--ink-subtle)' }}>
+                            {formatRelativeTime(b.timestamp, now)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </Disclosure>
 
-                  <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
-                    {mode === 'manual'
-                      ? `Drop a live bid${collector ? ` as TAG ${collector.paddle}` : ''}. Step increment: ${formatCurrency(lot.minIncrement)}.`
-                      : `Set your secret max budget — we automatically outbid rivals by the lowest step up to your ceiling.`}
-                  </p>
-
-                  <div className="quick-steps">
-                    {quickAmounts.map((amt) => (
+              <Disclosure title="Room Chat & Reactions" meta={`${comments.length} msgs`}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="hype-bar">
+                    <div className="hype-float-layer">
+                      {floatingPops.map((p) => (
+                        <span key={p.id} className="hype-pop" style={{ left: `${p.left}%` }}>
+                          {p.emoji}
+                        </span>
+                      ))}
+                    </div>
+                    {HYPE_BUTTONS.map((btn, idx) => (
                       <button
-                        key={amt}
+                        key={btn.key}
                         type="button"
-                        className={`step-btn ${Number(bidAmount) === amt ? 'selected' : ''}`}
-                        onClick={() => setBidAmount(String(amt))}
+                        className="hype-btn"
+                        onClick={() => handleHypeClick(btn.key, btn.emoji, idx)}
                       >
-                        {formatCurrency(amt)}
+                        <span style={{ fontSize: 15 }}>{btn.emoji}</span>
+                        <span>{reactions[btn.key] || 0}</span>
                       </button>
                     ))}
                   </div>
 
-                  <div className="bid-input-row">
-                    <div className="currency-input-wrap">
-                      <span>$</span>
-                      <input
-                        type="number"
-                        min={lot.nextMinimumBid}
-                        step={lot.minIncrement}
-                        value={bidAmount}
-                        onChange={(e) => setBidAmount(e.target.value)}
-                        aria-label="Bid amount in USD"
-                      />
-                    </div>
-                    <button type="submit" className="btn-primary" disabled={submitting}>
-                      <Gavel size={15} />
-                      <span>
-                        {submitting
-                          ? 'LOCKING…'
-                          : mode === 'proxy'
-                            ? 'SET AUTO-BID'
-                            : 'DROP BID'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {error && (
-                    <div className="banner-notice live" style={{ padding: '9px 12px' }}>
-                      <AlertTriangle size={15} style={{ flexShrink: 0 }} />
-                      <span>{error}</span>
-                    </div>
-                  )}
-                </form>
-              )}
-
-              {lot.status === 'live' && (
-                <div
-                  style={{
-                    borderTop: '2.5px dashed var(--ink)',
-                    paddingTop: 12,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: 'var(--ink-muted)',
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Users size={14} color="#1f5bff" />
-                    Test a rival bidder jumping in
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ padding: '6px 12px', fontSize: 11.5 }}
-                    disabled={simulating}
-                    onClick={handleSimulateClick}
-                  >
-                    <Sparkles size={13} />
-                    <span>{simulating ? 'Bidding…' : 'Simulate Rival Bid'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Live Hype Reactions Bar */}
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span className="metric-label" style={{ margin: 0 }}>CROWD HYPE METER</span>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-subtle)' }}>
-                  LIVE REACTIONS
-                </span>
-              </div>
-              <div className="hype-bar">
-                <div className="hype-float-layer">
-                  {floatingPops.map((p) => (
-                    <span key={p.id} className="hype-pop" style={{ left: `${p.left}%` }}>
-                      {p.emoji}
-                    </span>
-                  ))}
-                </div>
-                {HYPE_BUTTONS.map((btn, idx) => (
-                  <button
-                    key={btn.key}
-                    type="button"
-                    className="hype-btn"
-                    onClick={() => handleHypeClick(btn.key, btn.emoji, idx)}
-                  >
-                    <span style={{ fontSize: 18 }}>{btn.emoji}</span>
-                    <span>{btn.label} · {reactions[btn.key] || 0}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Live Bid Feed & Floor Chat Tabs */}
-            <div>
-              <div className="room-feed-tabs">
-                <button
-                  type="button"
-                  className={`chip ${feedTab === 'bids' ? 'active' : ''}`}
-                  onClick={() => setFeedTab('bids')}
-                >
-                  <Gavel size={12} style={{ display: 'inline', marginRight: 6, verticalAlign: '-1px' }} />
-                  LIVE BIDS ({lot.bidCount})
-                </button>
-                <button
-                  type="button"
-                  className={`chip ${feedTab === 'chat' ? 'active' : ''}`}
-                  onClick={() => setFeedTab('chat')}
-                >
-                  <MessageSquare size={12} style={{ display: 'inline', marginRight: 6, verticalAlign: '-1px' }} />
-                  FLOOR CHAT ({comments.length})
-                </button>
-              </div>
-
-              {feedTab === 'bids' ? (
-                orderedBids.length === 0 ? (
-                  <div
-                    style={{
-                      padding: 20,
-                      border: '2.5px dashed var(--border)',
-                      background: 'var(--surface)',
-                      textAlign: 'center',
-                      fontSize: 13,
-                      fontWeight: 600,
-                    }}
-                  >
-                    Floor is wide open. Kick it off at {formatCurrency(lot.startingPrice)}.
-                  </div>
-                ) : (
-                  <div className="ledger-list">
-                    {orderedBids.map((b, idx) => {
-                      const mine = Boolean(collector && b.bidderId === collector.id);
-                      return (
-                        <div key={b.id} className={`ledger-row ${mine ? 'mine' : ''}`}>
-                          <div>
-                            <span className="ledger-paddle">{b.paddle}</span>
-                            <strong style={{ fontWeight: 800 }}>
-                              {mine ? `${b.bidderName} (YOU)` : b.bidderName}
-                            </strong>
-                            {b.type === 'auto' && <span className="ledger-tag">AUTO</span>}
-                            {idx === 0 && (
-                              <span className="status-pill emerald" style={{ marginLeft: 6 }}>
-                                LEAD
-                              </span>
-                            )}
-                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-subtle)', marginTop: 2 }}>
-                              {formatRelativeTime(b.timestamp, now)}
-                            </div>
-                          </div>
-                          <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 15.5 }}>
-                            {formatCurrency(b.amount)}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )
-              ) : (
-                <div className="chat-box">
                   <div className="chat-messages">
                     {comments.length === 0 ? (
-                      <div
-                        style={{
-                          padding: 18,
-                          border: '2px dashed var(--border)',
-                          background: 'var(--surface)',
-                          textAlign: 'center',
-                          fontSize: 12.5,
-                          color: 'var(--ink-muted)',
-                        }}
-                      >
-                        No chat yet — drop the first comment on this 1-of-1 piece.
-                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No messages yet.</div>
                     ) : (
-                      comments.map((c) => {
-                        const mine = Boolean(collector && c.senderId === collector.id);
-                        return (
-                          <div key={c.id} className={`chat-bubble ${mine ? 'mine' : ''}`}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                              <span>
-                                <span className="ledger-paddle">{c.paddle}</span>
-                                <strong style={{ fontSize: 12.5 }}>
-                                  {mine ? `${c.senderName} (YOU)` : c.senderName}
-                                </strong>
-                              </span>
-                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-subtle)' }}>
-                                {formatRelativeTime(c.timestamp, now)}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: 13.5, lineHeight: 1.4 }}>{c.text}</div>
+                      comments.map((c) => (
+                        <div key={c.id} className={`chat-bubble ${collector && c.senderId === collector.id ? 'mine' : ''}`}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                            <span style={{ fontSize: 11.5, fontWeight: 700 }}>{c.senderName}</span>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--ink-subtle)' }}>
+                              {formatRelativeTime(c.timestamp, now)}
+                            </span>
                           </div>
-                        );
-                      })
+                          <div style={{ fontSize: 13 }}>{c.text}</div>
+                        </div>
+                      ))
                     )}
                   </div>
 
                   <form className="chat-form" onSubmit={handleChatSubmit}>
                     <input
                       type="text"
-                      maxLength={240}
-                      placeholder={
-                        collector
-                          ? `Talk to the floor as ${collector.name}…`
-                          : 'Sign in to chat with the floor…'
-                      }
+                      maxLength={220}
+                      placeholder={collector ? 'Write a note…' : 'Sign in to chat'}
                       value={chatText}
                       onChange={(e) => setChatText(e.target.value)}
                     />
-                    <button type="submit" className="btn-primary" disabled={sendingChat} style={{ padding: '8px 14px' }}>
-                      <Send size={14} />
-                      <span>Send</span>
+                    <button type="submit" className="btn-secondary" disabled={sendingChat} style={{ padding: '8px 12px' }}>
+                      <Send size={13} />
                     </button>
                   </form>
                 </div>
-              )}
+              </Disclosure>
+
+              <Disclosure title="Share This Lot" meta="WhatsApp · X · Link">
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="btn-secondary" style={{ fontSize: 11.5 }} onClick={handleCopyShareLink}>
+                    {copiedLink ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedLink ? 'Link Copied' : 'Copy Direct Link'}</span>
+                  </button>
+                  <a
+                    href={getWhatsAppShareUrl(lot)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary"
+                    style={{ fontSize: 11.5 }}
+                  >
+                    WhatsApp
+                  </a>
+                  <a
+                    href={getXShareUrl(lot)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary"
+                    style={{ fontSize: 11.5 }}
+                  >
+                    Post on X
+                  </a>
+                </div>
+              </Disclosure>
             </div>
           </div>
         </div>

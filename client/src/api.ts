@@ -111,7 +111,10 @@ export async function fetchMyOrders() {
 
 export async function startOrderCheckout(payload: {
   lotId: string;
-  provider: 'stripe' | 'paystack';
+  provider: 'stripe' | 'paystack' | 'crypto';
+  currency?: 'NGN' | 'USD' | 'GBP' | 'EUR';
+  cryptoAsset?: 'USDC' | 'USDT' | 'ETH' | 'BTC';
+  cryptoNetwork?: string;
   shippingAddress: ShippingAddress;
 }) {
   const res = await apiFetch('/api/orders/checkout', {
@@ -123,26 +126,41 @@ export async function startOrderCheckout(payload: {
     order: OrderRecord;
     payment: {
       mode: 'live' | 'sandbox';
-      provider: 'stripe' | 'paystack';
+      provider: 'stripe' | 'paystack' | 'crypto';
       reference: string;
       checkoutUrl: string | null;
       amountUsd: number;
       amountNgn?: number;
+      chargeAmount?: number;
       currency: string;
+      cryptoAsset?: 'USDC' | 'USDT' | 'ETH' | 'BTC';
+      cryptoNetwork?: string;
+      cryptoAmount?: string;
+      walletAddress?: string;
     };
   }>(res);
 }
 
 export async function confirmOrderPayment(
   orderId: string,
-  payload: { provider: 'stripe' | 'paystack'; reference?: string; sessionId?: string; channel?: string }
+  payload: {
+    provider: 'stripe' | 'paystack' | 'crypto';
+    reference?: string;
+    sessionId?: string;
+    channel?: string;
+    cryptoTxHash?: string;
+    cryptoAsset?: 'USDC' | 'USDT' | 'ETH' | 'BTC';
+    cryptoNetwork?: string;
+    cryptoAmount?: string;
+    walletAddress?: string;
+  }
 ) {
   const res = await apiFetch(`/api/orders/${encodeURIComponent(orderId)}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return handleJson<{ order: OrderRecord; lot: Lot }>(res);
+  return handleJson<{ order: OrderRecord; lot: Lot; pendingVerification?: boolean }>(res);
 }
 
 export async function sellerShipOrderToHub(orderId: string, trackingNumber?: string) {
@@ -217,6 +235,13 @@ export async function adminOfferRunnerUp(orderId: string) {
     method: 'POST',
   });
   return handleJson<{ cancelledOrder: OrderRecord; newOrder: OrderRecord; lot: Lot }>(res);
+}
+
+export async function adminConfirmCryptoOrder(orderId: string) {
+  const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/confirm-crypto`, {
+    method: 'POST',
+  });
+  return handleJson<{ order: OrderRecord; lot: Lot }>(res);
 }
 
 export async function adminUpdateSettings(payload: Partial<AdminSettings>) {

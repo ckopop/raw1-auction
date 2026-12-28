@@ -1,10 +1,12 @@
-import { ArrowRight, Clock, Flame, ShieldCheck, Zap } from 'lucide-react';
-import type { Lot } from '../types';
-import { formatCountdown, formatCurrency } from '../utils/format';
+import { ArrowUpRight } from 'lucide-react';
+import type { DisplayCurrency, Lot } from '../types';
+import { formatCountdown, formatMoney, type CurrencyRates } from '../utils/format';
 
 interface HeroSpotlightProps {
   lot: Lot;
   now: number;
+  currency: DisplayCurrency;
+  rates: CurrencyRates;
   collectorId: string;
   onOpenRoom: (lot: Lot) => void;
   onQuickBid: (lot: Lot) => void;
@@ -13,6 +15,8 @@ interface HeroSpotlightProps {
 export function HeroSpotlight({
   lot,
   now,
+  currency,
+  rates,
   collectorId,
   onOpenRoom,
   onQuickBid,
@@ -22,87 +26,61 @@ export function HeroSpotlight({
   const isSeller = Boolean(collectorId && lot.consignorId === collectorId);
 
   return (
-    <section className="hero-card" aria-label="Headliner Drop">
+    <section className="hero-card" aria-label="Featured Lot">
       <div className="hero-media" onClick={() => onOpenRoom(lot)} style={{ cursor: 'pointer' }}>
         <img src={lot.imageUrl} alt={lot.title} />
         <div className="hero-overlay-badges">
-          <span className="edition-pill">
-            <Flame size={13} />
-            {lot.lotNumber} · 1 OF 1
-          </span>
-          <span className="edition-pill dark">
-            <ShieldCheck size={13} />
-            {lot.certificateId}
-          </span>
+          <span className="edition-pill dark">{lot.lotNumber} · 1/1</span>
         </div>
       </div>
 
       <div className="hero-body">
-        <div>
-          <span className="eyebrow">
-            <span>HEADLINER DROP</span>
-            <span>//</span>
-            <span>{lot.category}</span>
+        <div className="hero-top">
+          <span className="hero-kicker">
+            FEATURED LOT · {lot.category}
           </span>
           <h1 className="hero-title">{lot.title}</h1>
-          <p className="hero-creator">
-            BY {lot.creator.toUpperCase()} · {lot.origin.toUpperCase()} ({lot.year})
-          </p>
-          <p className="hero-desc">{lot.description}</p>
+          <p className="hero-creator">{lot.creator}</p>
         </div>
 
-        <div className="hero-metrics">
+        <div className="hero-essential-row">
           <div>
             <div className="metric-label">
-              {lot.bidCount > 0 ? 'Highest Bid' : 'Opens At'}
+              {lot.bidCount > 0 ? 'Current Bid' : 'Starting Bid'}
             </div>
-            <div className="metric-value">{formatCurrency(lot.currentBid)}</div>
-            <div className="metric-sub">
-              {lot.bidCount} {lot.bidCount === 1 ? 'bid' : 'bids'} ·{' '}
-              <span className={`status-pill ${lot.reserveMet ? 'emerald' : 'amber'}`}>
-                {lot.reserveMet ? 'RESERVE MET' : 'RESERVE LOCKED'}
-              </span>
+            <div className="hero-price">
+              {formatMoney(lot.currentBid, currency, rates)}
             </div>
           </div>
 
           <div>
-            <div className="metric-label">Clock Left</div>
-            <div className={`metric-value ${countdown.urgent ? 'urgent' : ''}`}>
+            <div className="metric-label">Closes In</div>
+            <div className={`hero-clock ${countdown.urgent ? 'urgent' : ''}`}>
               {lot.status === 'live' ? countdown.text : lot.status.toUpperCase()}
-            </div>
-            <div className="metric-sub">
-              <Clock size={11} style={{ display: 'inline', verticalAlign: '-1px' }} /> 2m snipe-shield on
-            </div>
-          </div>
-
-          <div>
-            <div className="metric-label">Next Min Bid</div>
-            <div className="metric-value">{formatCurrency(lot.nextMinimumBid)}</div>
-            <div className="metric-sub">
-              {isLeading ? (
-                <span style={{ color: 'var(--emerald)', fontWeight: 800 }}>YOU HOLD THE LEAD</span>
-              ) : (
-                <>LEAD: TAG {lot.leadingPaddle || 'OPEN'}</>
-              )}
             </div>
           </div>
         </div>
 
         <div className="hero-actions">
           <button type="button" className="btn-primary" onClick={() => onOpenRoom(lot)}>
-            <span>Step Into Floor</span>
-            <ArrowRight size={15} />
+            <span>Enter Lot</span>
+            <ArrowUpRight size={15} />
           </button>
 
           {lot.status === 'live' && !isLeading && !isSeller && (
-            <button type="button" className="btn-bronze" onClick={() => onQuickBid(lot)}>
-              <Zap size={15} />
-              <span>Quick Bid {formatCurrency(lot.nextMinimumBid)}</span>
+            <button type="button" className="btn-secondary" onClick={() => onQuickBid(lot)}>
+              <span>Bid {formatMoney(lot.nextMinimumBid, currency, rates)}</span>
             </button>
           )}
+
+          {isLeading && (
+            <span className="status-pill emerald" style={{ padding: '7px 12px' }}>
+              Leading
+            </span>
+          )}
           {isSeller && (
-            <span className="status-pill amber" style={{ padding: '8px 12px', fontSize: 11.5 }}>
-              YOUR LISTING · SELLER VIEW
+            <span className="status-pill neutral" style={{ padding: '7px 12px' }}>
+              Your Listing
             </span>
           )}
         </div>

@@ -31,6 +31,22 @@ export interface LotReactions {
 
 export type ReactionKey = keyof LotReactions;
 export type ThemeMode = 'warehouse' | 'daylight';
+export type DisplayCurrency = 'NGN' | 'USD' | 'GBP' | 'EUR' | 'USDC';
+
+export interface CryptoWallets {
+  evm: string;   // USDC / USDT / ETH (Base, Polygon, Ethereum)
+  trc20: string; // USDT (TRC-20)
+  btc: string;   // Bitcoin
+}
+
+export interface CryptoPaymentInfo {
+  asset: 'USDC' | 'USDT' | 'ETH' | 'BTC';
+  network: string;
+  amount: string;
+  walletAddress: string;
+  txHash: string;
+  submittedAt: number;
+}
 
 export interface Lot {
   id: string;
@@ -124,12 +140,18 @@ export interface PaymentConfig {
   paystackLive: boolean;
   paystackCurrency?: string;
   ngnRate: number;
+  gbpRate?: number;
+  eurRate?: number;
+  ethUsd?: number;
+  btcUsd?: number;
   commissionRate: number;
   hubAddress: string;
+  cryptoWallets?: CryptoWallets;
 }
 
 export type DeliveryStage =
   | 'pending_payment'
+  | 'crypto_pending'
   | 'paid'
   | 'seller_shipped_to_hub'
   | 'hub_inspecting'
@@ -182,7 +204,7 @@ export interface OrderRecord {
   totalUsd: number;
   totalNgn: number;
   ngnRate: number;
-  status: 'pending_payment' | 'paid' | 'cancelled';
+  status: 'pending_payment' | 'crypto_pending' | 'paid' | 'cancelled';
   deliveryStage: DeliveryStage;
   hubAddress: string;
   sellerInboundTracking: string | null;
@@ -190,11 +212,13 @@ export interface OrderRecord {
   carrier: string;
   payoutStatus: 'held' | 'released';
   payoutReleasedAt: number | null;
-  provider: 'stripe' | 'paystack' | null;
+  provider: 'stripe' | 'paystack' | 'crypto' | null;
   mode: 'live' | 'sandbox' | null;
   reference: string | null;
   paymentChannel?: string;
-  verifiedVia?: 'callback' | 'webhook';
+  paymentCurrency?: string;
+  verifiedVia?: 'callback' | 'webhook' | 'admin_crypto';
+  cryptoPayment?: CryptoPaymentInfo | null;
   shippingAddress: ShippingAddress | null;
   messages: OrderMessage[];
   createdAt: number;
@@ -208,7 +232,10 @@ export interface AdminSettings {
   commissionPercent: number;
   hubAddress: string;
   ngnRate: number;
+  gbpRate?: number;
+  eurRate?: number;
   paymentWindowHours?: number;
+  cryptoWallets?: CryptoWallets;
 }
 
 export interface EmailLogItem {

@@ -21,6 +21,7 @@ import {
 import type {
   ActivityItem,
   ChatComment,
+  DisplayCurrency,
   Lot,
   NavView,
   OrderRecord,
@@ -29,11 +30,10 @@ import type {
   SellerPayoutDetails,
   SortOption,
   StatusFilter,
-  ThemeMode,
   ToastNotice,
   UserAccount,
 } from './types';
-import { formatCurrency } from './utils/format';
+import { formatMoney, ratesFromConfig } from './utils/format';
 import { Footer, Header } from './components/Header';
 import { HeroSpotlight } from './components/HeroSpotlight';
 import { FilterBar } from './components/FilterBar';
@@ -65,14 +65,16 @@ function getInitialViewFromUrl(): NavView {
   return 'catalogue';
 }
 
-function loadSavedTheme(): ThemeMode {
+function loadSavedCurrency(): DisplayCurrency {
   try {
-    const saved = localStorage.getItem('raw1_theme');
-    if (saved === 'daylight' || saved === 'warehouse') return saved;
+    const saved = localStorage.getItem('oction_currency');
+    if (saved === 'NGN' || saved === 'USD' || saved === 'GBP' || saved === 'EUR' || saved === 'USDC') {
+      return saved;
+    }
   } catch {
     // ignore
   }
-  return 'warehouse';
+  return 'NGN';
 }
 
 function getInitialDropIdFromUrl(): string | null {
@@ -99,7 +101,7 @@ const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
 
 export function App() {
   const [user, setUser] = useState<UserAccount | null>(null);
-  const [theme, setTheme] = useState<ThemeMode>(loadSavedTheme);
+  const [currency, setCurrency] = useState<DisplayCurrency>(loadSavedCurrency);
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
   const [categories, setCategories] = useState<string[]>([
     'Customs & Garms',
@@ -137,13 +139,15 @@ export function App() {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-theme', 'warehouse');
     try {
-      localStorage.setItem('raw1_theme', theme);
+      localStorage.setItem('oction_currency', currency);
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [currency]);
+
+  const rates = useMemo(() => ratesFromConfig(paymentConfig), [paymentConfig]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -294,7 +298,7 @@ export function App() {
           pushToast({
             tone: 'alert',
             title: `Outbid on ${finalLot.lotNumber}!`,
-            detail: `TAG ${finalLot.leadingPaddle} now leads "${finalLot.title}" at ${formatCurrency(finalLot.currentBid)}.`,
+            detail: `TAG ${finalLot.leadingPaddle} now leads "${finalLot.title}" at ${formatMoney(finalLot.currentBid, currency, rates)}.`,
             lotId: finalLot.id,
           });
         } else if (payload.extended) {
@@ -321,7 +325,7 @@ export function App() {
         pushToast({
           tone: 'info',
           title: `Fresh 1/1 Drop · ${created.lotNumber}`,
-          detail: `"${created.title}" by ${created.creator} opens at ${formatCurrency(created.startingPrice)}.`,
+          detail: `"${created.title}" by ${created.creator} opens at ${formatMoney(created.startingPrice, currency, rates)}.`,
           lotId: created.id,
         });
       } catch {
@@ -590,7 +594,7 @@ export function App() {
 
   async function handleQuickBid(lot: Lot) {
     if (!user) {
-      openAuthModal('login', `Sign in to Quick Bid ${formatCurrency(lot.nextMinimumBid)} on ${lot.lotNumber}.`);
+      openAuthModal('login', `Sign in to Quick Bid ${formatMoney(lot.nextMinimumBid, currency, rates)} on ${lot.lotNumber}.`);
       return;
     }
     try {
@@ -740,15 +744,11 @@ export function App() {
         activeView={activeView}
         onChangeView={setActiveView}
         user={user}
+        currency={currency}
+        onChangeCurrency={setCurrency}
         onOpenProfile={() => setShowProfile(true)}
         onOpenAuth={openAuthModal}
         onOpenConsign={handleOpenConsignClick}
-        liveFloorEnabled={liveFloorEnabled}
-        onToggleLiveFloor={handleToggleLiveFloor}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'warehouse' ? 'daylight' : 'warehouse'))}
-        activity={activity}
-        onOpenLotById={(id) => setActiveLotId(id)}
         watchCount={watchCount}
         outbidCount={outbidCount}
         activeBidCount={activeBidCount}
@@ -758,8 +758,8 @@ export function App() {
       <main className="page-container" style={{ flex: 1, width: '100%' }}>
         {loading ? (
           <div className="empty-card">
-            <h3>LOADING THE FLOOR…</h3>
-            <p>Syncing live 1-of-1 drops and real-time bids.</p>
+            <h3>LOADING…</h3>
+            <p>Syncing live 1-of-1 lots.</p>
           </div>
         ) : activeView === 'catalogue' ? (
           <>
@@ -767,6 +767,8 @@ export function App() {
               <HeroSpotlight
                 lot={heroLot}
                 now={now}
+                currency={currency}
+                rates={rates}
                 collectorId={user?.id || ''}
                 onOpenRoom={(l) => setActiveLotId(l.id)}
                 onQuickBid={handleQuickBid}
@@ -811,6 +813,8 @@ export function App() {
                     key={lot.id}
                     lot={lot}
                     now={now}
+                    currency={currency}
+                    rates={rates}
                     collectorId={user?.id || ''}
                     onOpen={(l) => setActiveLotId(l.id)}
                     onToggleWatch={handleToggleWatch}
@@ -835,6 +839,8 @@ export function App() {
             lots={lots}
             orders={orders}
             now={now}
+            currency={currency}
+            rates={rates}
             user={user}
             onOpenLot={(l) => setActiveLotId(l.id)}
             onToggleWatch={handleToggleWatch}
@@ -870,6 +876,8 @@ export function App() {
         <LotRoomModal
           lot={activeLot}
           now={now}
+          currency={currency}
+          rates={rates}
           collector={user}
           onClose={() => setActiveLotId(null)}
           onRequireAuth={(reason) => openAuthModal('login', reason)}
@@ -899,6 +907,8 @@ export function App() {
         <ConsignModal
           categories={categories}
           collector={user}
+          currency={currency}
+          rates={rates}
           onClose={() => setShowConsign(false)}
           onSubmit={handleConsignSubmit}
         />

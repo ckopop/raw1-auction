@@ -1014,6 +1014,8 @@ export class OctionHub extends DurableObject {
   getPaymentConfig() {
     const settings = this.stateCache?.settings;
     const ngnRate = Number(settings?.ngnRate || this.env?.NGN_EXCHANGE_RATE || 1600);
+    const gbpRate = Number(settings?.gbpRate || 0.79);
+    const eurRate = Number(settings?.eurRate || 0.92);
     const commissionRate = settings?.commissionPercent
       ? Number(settings.commissionPercent) / 100
       : COMMISSION_RATE;
@@ -1021,14 +1023,24 @@ export class OctionHub extends DurableObject {
     const stripeEnabled = Boolean(
       this.env?.ENABLE_STRIPE === 'true' && this.env?.STRIPE_SECRET_KEY
     );
+    const cryptoWallets = {
+      evm: settings?.cryptoWallets?.evm || this.env?.CRYPTO_WALLET_EVM || '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      trc20: settings?.cryptoWallets?.trc20 || this.env?.CRYPTO_WALLET_TRC20 || 'TX9q7vR5G8pH2kL4mN6sW8yZ3cF5jB9dE2',
+      btc: settings?.cryptoWallets?.btc || this.env?.CRYPTO_WALLET_BTC || 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
+    };
     return {
       stripeLive: stripeEnabled,
       stripeEnabled,
       paystackLive: Boolean(this.env?.PAYSTACK_SECRET_KEY),
       paystackCurrency: String(this.env?.PAYSTACK_CURRENCY || 'NGN').toUpperCase(),
       ngnRate,
+      gbpRate,
+      eurRate,
+      ethUsd: 3200,
+      btcUsd: 95000,
       commissionRate,
       hubAddress,
+      cryptoWallets,
     };
   }
 
@@ -2096,8 +2108,63 @@ export class OctionHub extends DurableObject {
       Object.assign(order, refreshed);
       order.hubAddress = cfg.hubAddress;
 
+      // Rail 3: Crypto Settlement (USDC / USDT / ETH / BTC)
+      if (body.provider === 'crypto') {
+        const asset = ['USDC', 'USDT', 'ETH', 'BTC'].includes(String(body.cryptoAsset || 'USDC').toUpperCase())
+          ? String(body.cryptoAsset || 'USDC').toUpperCase()
+          : 'USDC';
+        const network =
+          String(body.cryptoNetwork || '').trim() ||
+          (asset === 'BTC' ? 'Bitcoin' : asset === 'USDT' ? 'TRC-20' : asset === 'ETH' ? 'Ethereum' : 'Base / Polygon');
+        const walletAddress =
+          asset === 'BTC'
+            ? cfg.cryptoWallets.btc
+            : network.toUpperCase().includes('TRC')
+              ? cfg.cryptoWallets.trc20
+              : cfg.cryptoWallets.evm;
+        const cryptoAmount =
+          asset === 'ETH'
+            ? `${(order.totalUsd / cfg.ethUsd).toFixed(5)} ETH`
+            : asset === 'BTC'
+              ? `${(order.totalUsd / cfg.btcUsd).toFixed(6)} BTC`
+              : `${order.totalUsd.toFixed(2)} ${asset}`;
+        const reference = `OCT-CRY-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+        order.provider = 'crypto';
+        order.mode = 'live';
+        order.reference = reference;
+        order.paymentCurrency = asset;
+        this.saveState();
+        return jsonResp({
+          order,
+          payment: {
+            mode: 'live',
+            provider: 'crypto',
+            reference,
+            checkoutUrl: null,
+            amountUsd: order.totalUsd,
+            amountNgn: order.totalNgn,
+            currency: asset,
+            cryptoAsset: asset,
+            cryptoNetwork: network,
+            cryptoAmount,
+            walletAddress,
+          },
+        });
+      }
+
+      // Rail 1 & 2: Paystack Naira (Primary) or Foreign Currency (USD / GBP / EUR)
       const secretKey = this.env?.PAYSTACK_SECRET_KEY;
-      const currency = String(this.env?.PAYSTACK_CURRENCY || 'NGN').toUpperCase();
+      const requestedCurrency = ['NGN', 'USD', 'GBP', 'EUR'].includes(String(body.currency || 'NGN').toUpperCase())
+        ? String(body.currency || 'NGN').toUpperCase()
+        : 'NGN';
+      const chargeAmount =
+        requestedCurrency === 'NGN'
+          ? Math.round(order.totalUsd * cfg.ngnRate)
+          : requestedCurrency === 'GBP'
+            ? Math.round(order.totalUsd * cfg.gbpRate)
+            : requestedCurrency === 'EUR'
+              ? Math.round(order.totalUsd * cfg.eurRate)
+              : order.totalUsd;
       const reference = `OCT-PSK-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
       let payment;
 
@@ -2109,49 +2176,61 @@ export class OctionHub extends DurableObject {
           checkoutUrl: null,
           amountUsd: order.totalUsd,
           amountNgn: order.totalNgn,
-          currency,
+          chargeAmount,
+          currency: requestedCurrency,
         };
       } else {
-        const chargeMinor = currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
-        const pRes = await fetch('https://api.paystack.co/transaction/initialize', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: user.email,
-            amount: chargeMinor,
-            currency,
-            reference,
-            callback_url: `${url.origin}/?payment=success&provider=paystack&orderId=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(reference)}`,
-            metadata: {
-              orderId: order.id,
-              lotId: lot.id,
-              lotNumber: lot.lotNumber,
-              certificateId: lot.certificateId,
-              recipientName: order.shippingAddress.fullName,
-              recipientPhone: order.shippingAddress.phone,
-              shippingCity: order.shippingAddress.city,
-              shippingCountry: order.shippingAddress.country,
-            },
-          }),
-        });
-        const pData = await pRes.json();
-        if (!pRes.ok || !pData?.status) {
-          return jsonResp({ error: pData?.message || 'Paystack initialization failed.' }, 400);
+        const tryPaystack = async (curr, amt) => {
+          const refTry = curr === requestedCurrency ? reference : `${reference}-NGN`;
+          const pRes = await fetch('https://api.paystack.co/transaction/initialize', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: user.email,
+              amount: Math.round(amt * 100),
+              currency: curr,
+              reference: refTry,
+              callback_url: `${url.origin}/?payment=success&provider=paystack&orderId=${encodeURIComponent(order.id)}&reference=${encodeURIComponent(refTry)}`,
+              metadata: {
+                orderId: order.id,
+                lotId: lot.id,
+                lotNumber: lot.lotNumber,
+                certificateId: lot.certificateId,
+                requestedCurrency,
+                recipientName: order.shippingAddress.fullName,
+                recipientPhone: order.shippingAddress.phone,
+                shippingCity: order.shippingAddress.city,
+                shippingCountry: order.shippingAddress.country,
+              },
+            }),
+          });
+          const pData = await pRes.json();
+          return { ok: pRes.ok && Boolean(pData?.status), pData, curr, amt };
+        };
+
+        let init = await tryPaystack(requestedCurrency, chargeAmount);
+        if (!init.ok && requestedCurrency !== 'NGN') {
+          init = await tryPaystack('NGN', order.totalNgn);
+        }
+        if (!init.ok) {
+          return jsonResp({ error: init.pData?.message || 'Paystack initialization failed.' }, 400);
         }
         payment = {
           mode: 'live',
           provider: 'paystack',
-          reference: pData.data.reference,
-          checkoutUrl: pData.data.authorization_url,
+          reference: init.pData.data.reference,
+          checkoutUrl: init.pData.data.authorization_url,
           amountUsd: order.totalUsd,
           amountNgn: order.totalNgn,
-          currency,
+          chargeAmount: init.amt,
+          currency: init.curr,
         };
       }
 
       order.provider = 'paystack';
       order.mode = payment.mode;
       order.reference = payment.reference;
+      order.paymentCurrency = payment.currency;
       this.saveState();
       return jsonResp({ order, payment });
     }
@@ -2170,6 +2249,38 @@ export class OctionHub extends DurableObject {
         const lot = db.lots.find((l) => l.id === order.lotId);
         if (!lot) return jsonResp({ error: 'Associated drop not found.' }, 404);
         if (order.status === 'paid') return jsonResp({ order, lot: sanitizeLotForClient(lot, user.id) });
+
+        if (body.provider === 'crypto' || order.provider === 'crypto') {
+          const txHash = String(body.cryptoTxHash || '').trim();
+          if (txHash.length < 12) {
+            return jsonResp({ error: 'Paste a valid on-chain transaction hash (at least 12 characters).' }, 400);
+          }
+          const cfg = this.getPaymentConfig();
+          const asset = ['USDC', 'USDT', 'ETH', 'BTC'].includes(String(body.cryptoAsset || 'USDC').toUpperCase())
+            ? String(body.cryptoAsset || 'USDC').toUpperCase()
+            : 'USDC';
+          const network = String(body.cryptoNetwork || 'Base / Polygon').trim();
+          const amount = String(body.cryptoAmount || `${order.totalUsd.toFixed(2)} ${asset}`).trim();
+          const walletAddress = String(body.walletAddress || cfg.cryptoWallets.evm).trim();
+          const now = Date.now();
+          order.status = 'crypto_pending';
+          order.deliveryStage = 'crypto_pending';
+          order.provider = 'crypto';
+          order.paymentChannel = `${asset} (${network})`;
+          order.cryptoPayment = { asset, network, amount, walletAddress, txHash, submittedAt: now };
+          if (!Array.isArray(order.messages)) order.messages = [];
+          order.messages.push({
+            id: `om-${crypto.randomUUID().slice(0, 8)}`,
+            senderId: user.id,
+            senderName: user.name,
+            senderRole: 'buyer',
+            text: `Submitted ${asset} (${network}) payment of ${amount}. Tx Hash: ${txHash}. Awaiting Oction Hub on-chain confirmation.`,
+            timestamp: now,
+          });
+          this.saveState();
+          this.broadcast('order_updated', { order });
+          return jsonResp({ order, lot: sanitizeLotForClient(lot, user.id), pendingVerification: true });
+        }
 
         const ref = body.reference || order.reference;
         if (this.env?.PAYSTACK_SECRET_KEY) {
@@ -2258,7 +2369,10 @@ export class OctionHub extends DurableObject {
             commissionPercent: db.settings?.commissionPercent ?? 10,
             hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
             ngnRate: db.settings?.ngnRate ?? Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+            gbpRate: db.settings?.gbpRate ?? 0.79,
+            eurRate: db.settings?.eurRate ?? 0.92,
             paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
+            cryptoWallets: this.getPaymentConfig().cryptoWallets,
           },
           emailLive: Boolean(this.env?.RESEND_API_KEY),
           storageMode: this.env?.UPLOADS_BUCKET ? 'r2' : 'sqlite',
@@ -2293,23 +2407,52 @@ export class OctionHub extends DurableObject {
 
       if (method === 'PATCH' && pathname === '/api/admin/settings') {
         const body = await request.json().catch(() => ({}));
+        const curCfg = this.getPaymentConfig();
         const cur = {
           commissionPercent: db.settings?.commissionPercent ?? 10,
           hubAddress: db.settings?.hubAddress || PLATFORM_HUB_ADDRESS,
           ngnRate: db.settings?.ngnRate ?? Number(this.env?.NGN_EXCHANGE_RATE || 1600),
+          gbpRate: db.settings?.gbpRate ?? 0.79,
+          eurRate: db.settings?.eurRate ?? 0.92,
           paymentWindowHours: db.settings?.paymentWindowHours ?? 24,
+          cryptoWallets: curCfg.cryptoWallets,
         };
         const comm = Number(body.commissionPercent);
         const ngn = Number(body.ngnRate);
+        const gbp = Number(body.gbpRate);
+        const eur = Number(body.eurRate);
         const winH = Number(body.paymentWindowHours);
+        const cw = body.cryptoWallets || {};
         db.settings = {
           commissionPercent: Number.isFinite(comm) && comm >= 1 && comm <= 30 ? Math.round(comm) : cur.commissionPercent,
           hubAddress: body.hubAddress && String(body.hubAddress).trim() ? String(body.hubAddress).trim() : cur.hubAddress,
           ngnRate: Number.isFinite(ngn) && ngn >= 100 && ngn <= 10000 ? Math.round(ngn) : cur.ngnRate,
+          gbpRate: Number.isFinite(gbp) && gbp > 0.2 && gbp < 3 ? Number(gbp.toFixed(3)) : cur.gbpRate,
+          eurRate: Number.isFinite(eur) && eur > 0.2 && eur < 3 ? Number(eur.toFixed(3)) : cur.eurRate,
           paymentWindowHours: Number.isFinite(winH) && winH >= 1 && winH <= 168 ? Math.round(winH) : cur.paymentWindowHours,
+          cryptoWallets: {
+            evm: cw.evm && String(cw.evm).trim() ? String(cw.evm).trim() : cur.cryptoWallets.evm,
+            trc20: cw.trc20 && String(cw.trc20).trim() ? String(cw.trc20).trim() : cur.cryptoWallets.trc20,
+            btc: cw.btc && String(cw.btc).trim() ? String(cw.btc).trim() : cur.cryptoWallets.btc,
+          },
         };
         this.saveState();
         return jsonResp({ settings: db.settings });
+      }
+
+      const adminConfirmCryptoMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/confirm-crypto$/);
+      if (method === 'POST' && adminConfirmCryptoMatch) {
+        const order = db.orders.find((o) => o.id === decodeURIComponent(adminConfirmCryptoMatch[1]));
+        if (!order) return jsonResp({ error: 'Order not found.' }, 404);
+        const lot = db.lots.find((l) => l.id === order.lotId);
+        if (!lot) return jsonResp({ error: 'Associated drop not found.' }, 404);
+        this.finalizeOrderPayment(order, lot, {
+          reference: order.cryptoPayment?.txHash || order.reference,
+          channel: order.paymentChannel || 'Crypto On-Chain',
+          mode: 'live',
+          verifiedVia: 'admin_crypto',
+        });
+        return jsonResp({ order, lot: sanitizeLotForClient(lot, user.id) });
       }
 
       const adminOrderActionMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/(relist|offer-runner-up)$/);
