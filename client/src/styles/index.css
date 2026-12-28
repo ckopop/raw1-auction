@@ -1415,6 +1415,38 @@ img {
   border-color: var(--ink);
 }
 
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap input {
+  width: 100%;
+  padding-right: 40px;
+}
+
+.password-eye-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  padding: 5px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.password-eye-btn:hover {
+  color: var(--ink);
+}
+
 .upload-dropzone {
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);

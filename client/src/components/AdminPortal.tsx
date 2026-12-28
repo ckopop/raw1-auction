@@ -9,6 +9,8 @@ import {
   Copy,
   DollarSign,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gavel,
   LayoutDashboard,
   Lock,
@@ -94,6 +96,7 @@ export function AdminPortal({
   // Admin Login Gate state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Filters
@@ -259,14 +262,24 @@ export function AdminPortal({
             </div>
             <div className="field">
               <label htmlFor="adm-pass">Password</label>
-              <input
-                id="adm-pass"
-                type="password"
-                required
-                placeholder="Enter admin password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-              />
+              <div className="password-input-wrap">
+                <input
+                  id="adm-pass"
+                  type={showAdminPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Enter admin password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="password-eye-btn"
+                  onClick={() => setShowAdminPassword((s) => !s)}
+                  aria-label={showAdminPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showAdminPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </div>
 
             {error && <div className="banner-notice live">{error}</div>}

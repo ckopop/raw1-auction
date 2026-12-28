@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Flame, KeyRound, LogIn, Mail, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Flame, KeyRound, LogIn, Mail, ShieldCheck, UserPlus, X } from 'lucide-react';
 import { confirmPasswordReset, loginAccount, registerAccount, requestPasswordReset } from '../api';
 import type { UserAccount } from '../types';
 
@@ -24,6 +24,8 @@ export function AuthModal({
   const [role, setRole] = useState<'collector' | 'creator'>('collector');
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -161,6 +163,24 @@ export function AuthModal({
                     <div>{resetNotice}</div>
                   </div>
                 )}
+                {!resetSent && (
+                  <button
+                    type="button"
+                    onClick={() => setResetSent(true)}
+                    style={{
+                      alignSelf: 'flex-end',
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      color: 'var(--ink-muted)',
+                      fontSize: 11.5,
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Already have a 6-digit code?
+                  </button>
+                )}
                 {resetSent && (
                   <>
                     <div className="field">
@@ -176,16 +196,26 @@ export function AuthModal({
                     </div>
                     <div className="field">
                       <label htmlFor="auth-newpass">New Password *</label>
-                      <input
-                        id="auth-newpass"
-                        type="password"
-                        required
-                        minLength={6}
-                        autoComplete="new-password"
-                        placeholder="Min 6 characters"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                      />
+                      <div className="password-input-wrap">
+                        <input
+                          id="auth-newpass"
+                          type={showNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          placeholder="Min 6 characters"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="password-eye-btn"
+                          onClick={() => setShowNewPassword((s) => !s)}
+                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                      </div>
                     </div>
                   </>
                 )}
@@ -217,16 +247,26 @@ export function AuthModal({
                     </button>
                   )}
                 </div>
-                <input
-                  id="auth-pass"
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
-                  placeholder="Min 6 characters"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="auth-pass"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
+                    placeholder="Min 6 characters"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-eye-btn"
+                    onClick={() => setShowPassword((s) => !s)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
               </div>
             )}
 
