@@ -176,6 +176,36 @@ function parseCookies(header = '') {
   return out;
 }
 
+// ---- Brute-force protection ----
+const MAX_CODE_ATTEMPTS = 5;
+const MAX_LOGIN_FAILS = 10;
+const MAX_RESET_REQUESTS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFails = new Map();
+
+// Counts the attempt up front; returns false once the limit is reached.
+function takeLoginAttempt(key) {
+  const now = Date.now();
+  if (loginFails.size > 5000) {
+    for (const [k, v] of loginFails) if (now > v.resetAt) loginFails.delete(k);
+  }
+  let entry = loginFails.get(key);
+  if (!entry || now > entry.resetAt) entry = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+  if (entry.count >= MAX_LOGIN_FAILS) return false;
+  entry.count += 1;
+  loginFails.set(key, entry);
+  return true;
+}
+
+// Max 5 reset codes per account per hour, at least 60s apart.
+function takeResetRequest(user) {
+  const now = Date.now();
+  const recent = (user.resetRequests || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (recent.length >= MAX_RESET_REQUESTS || (recent.length && now - recent[recent.length - 1] < 60 * 1000)) return false;
+  user.resetRequests = [...recent, now];
+  return true;
+}
+
 function sanitizeUser(user) {
   if (!user) return null;
   const { passwordHash, ...safe } = user;
@@ -1728,10 +1758,15 @@ export class OctionHub extends DurableObject {
       const body = await request.json().catch(() => ({}));
       const cleanEmail = String(body.email || '').trim().toLowerCase();
       const cleanPassword = String(body.password || '');
+      const loginKey = `${request.headers.get('CF-Connecting-IP') || 'unknown'}|${cleanEmail}`;
+      if (!takeLoginAttempt(loginKey)) {
+        return jsonResp({ error: 'Too many failed sign-ins. Try again in 15 minutes.' }, 429);
+      }
       const found = db.users.find((u) => u.email === cleanEmail);
       if (!found || !(await verifyPassword(cleanPassword, found.passwordHash))) {
         return jsonResp({ error: 'Invalid email or password.' }, 401);
       }
+      loginFails.delete(loginKey);
       if (found.suspended) {
         return jsonResp({ error: 'This account has been suspended by Oction Admin.' }, 403);
       }
@@ -1766,7 +1801,10 @@ export class OctionHub extends DurableObject {
           message: 'If an account exists for that email, a 6-digit reset code has been dispatched.',
         });
       }
-      const code = String(100000 + Math.floor(Math.random() * 900000));
+      if (!takeResetRequest(found)) {
+        return jsonResp({ ok: true, emailLive, message: 'If an account exists for that email, a 6-digit reset code has been dispatched.' });
+      }
+      const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
       const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
       const codeHash = Array.from(new Uint8Array(hashBuf))
         .map((b) => b.toString(16).padStart(2, '0'))
@@ -1806,6 +1844,10 @@ export class OctionHub extends DurableObject {
       if (!cleanEmail || !code || newPassword.length < 6) {
         return jsonResp({ error: 'Provide your email, 6-digit reset code, and a new password (min 6 chars).' }, 400);
       }
+      const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+      const providedHash = Array.from(new Uint8Array(hashBuf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
       const found = db.users.find((u) => u.email === cleanEmail);
       if (!found || !found.passwordReset) {
         return jsonResp({ error: 'Invalid or expired reset code.' }, 400);
@@ -1815,15 +1857,18 @@ export class OctionHub extends DurableObject {
         this.saveState();
         return jsonResp({ error: 'Reset code expired. Request a new code.' }, 400);
       }
-      const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
-      const providedHash = Array.from(new Uint8Array(hashBuf))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
       if (providedHash !== found.passwordReset.codeHash) {
+        found.passwordReset.attempts = (found.passwordReset.attempts || 0) + 1;
+        if (found.passwordReset.attempts >= MAX_CODE_ATTEMPTS) {
+          delete found.passwordReset;
+          this.saveState();
+          return jsonResp({ error: 'Too many wrong codes. Request a new code.' }, 429);
+        }
+        this.saveState();
         return jsonResp({ error: 'Incorrect reset code.' }, 400);
       }
-      found.passwordHash = await hashPassword(newPassword);
       delete found.passwordReset;
+      found.passwordHash = await hashPassword(newPassword);
       this.saveState();
       const token = await signSessionToken(found, this.getSecret());
       return jsonResp(

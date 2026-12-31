@@ -483,6 +483,36 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: sanitizeUser(req.user || null) });
 });
 
+// ---- Brute-force protection ----
+const MAX_CODE_ATTEMPTS = 5;
+const MAX_LOGIN_FAILS = 10;
+const MAX_RESET_REQUESTS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFails = new Map();
+
+// Counts the attempt up front; returns false once the limit is reached.
+function takeLoginAttempt(key) {
+  const now = Date.now();
+  if (loginFails.size > 5000) {
+    for (const [k, v] of loginFails) if (now > v.resetAt) loginFails.delete(k);
+  }
+  let entry = loginFails.get(key);
+  if (!entry || now > entry.resetAt) entry = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+  if (entry.count >= MAX_LOGIN_FAILS) return false;
+  entry.count += 1;
+  loginFails.set(key, entry);
+  return true;
+}
+
+// Max 5 reset codes per account per hour, at least 60s apart.
+function takeResetRequest(user) {
+  const now = Date.now();
+  const recent = (user.resetRequests || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (recent.length >= MAX_RESET_REQUESTS || (recent.length && now - recent[recent.length - 1] < 60 * 1000)) return false;
+  user.resetRequests = [...recent, now];
+  return true;
+}
+
 app.post('/api/auth/register', (req, res) => {
   const db = getDb();
   const { email, password, name, city, role } = req.body || {};
@@ -531,10 +561,15 @@ app.post('/api/auth/login', (req, res) => {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPassword = String(password || '');
 
+  const loginKey = `${req.ip}|${cleanEmail}`;
+  if (!takeLoginAttempt(loginKey)) {
+    return res.status(429).json({ error: 'Too many failed sign-ins. Try again in 15 minutes.' });
+  }
   const user = db.users.find((u) => u.email === cleanEmail);
   if (!user || !verifyPassword(cleanPassword, user.passwordHash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
+  loginFails.delete(loginKey);
   if (user.suspended) {
     return res.status(403).json({ error: 'This account has been suspended by Oction Admin.' });
   }
@@ -565,7 +600,10 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     });
   }
 
-  const code = String(100000 + Math.floor(Math.random() * 900000));
+  if (!takeResetRequest(user)) {
+    return res.json({ ok: true, emailLive, message: 'If an account exists for that email, a 6-digit reset code has been dispatched.' });
+  }
+  const code = String(crypto.randomInt(100000, 1000000));
   user.passwordReset = {
     codeHash: crypto.createHash('sha256').update(code).digest('hex'),
     expiresAt: Date.now() + 15 * 60 * 1000,
@@ -613,6 +651,13 @@ app.post('/api/auth/reset-password', (req, res) => {
   }
   const providedHash = crypto.createHash('sha256').update(code).digest('hex');
   if (providedHash !== user.passwordReset.codeHash) {
+    user.passwordReset.attempts = (user.passwordReset.attempts || 0) + 1;
+    if (user.passwordReset.attempts >= MAX_CODE_ATTEMPTS) {
+      delete user.passwordReset;
+      saveDb();
+      return res.status(429).json({ error: 'Too many wrong codes. Request a new code.' });
+    }
+    saveDb();
     return res.status(400).json({ error: 'Incorrect reset code.' });
   }
 
