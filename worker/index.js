@@ -206,6 +206,32 @@ function takeResetRequest(user) {
   return true;
 }
 
+// ---- A payment only counts for the order it was started for ----
+function findOrderPayment(order, reference) {
+  const known = (order.payments || []).find((p) => p.reference === reference);
+  if (known) return known;
+  // Orders whose checkout started before payments were recorded
+  if (!order.payments && reference && reference === order.reference) {
+    const currency = order.paymentCurrency || 'NGN';
+    if (currency === 'NGN') return { reference, currency, amountMinor: order.totalNgn * 100 };
+    if (currency === 'USD') return { reference, currency, amountMinor: order.totalUsd * 100 };
+  }
+  return null;
+}
+
+function recordOrderPayment(order, { reference, currency, chargeAmount }) {
+  if (!order.payments) order.payments = [];
+  order.payments.push({ reference, currency, amountMinor: Math.round(chargeAmount * 100) });
+}
+
+function paymentMatches(expected, data) {
+  return (
+    data?.reference === expected.reference &&
+    String(data.currency || '').toUpperCase() === expected.currency &&
+    Number(data.amount) >= expected.amountMinor
+  );
+}
+
 function sanitizeUser(user) {
   if (!user) return null;
   const { passwordHash, ...safe } = user;
@@ -2559,11 +2585,9 @@ export class OctionHub extends DurableObject {
         if (!order) {
           return jsonResp({ received: true, matched: false });
         }
-        const currency = String(data.currency || 'NGN').toUpperCase();
-        const expectedMinor = currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
-        const paidMinor = Number(data.amount || 0);
-        if (!Number.isFinite(paidMinor) || paidMinor + 100 < expectedMinor) {
-          return jsonResp({ error: 'Webhook amount is lower than order total.' }, 400);
+        const expected = findOrderPayment(order, ref);
+        if (!expected || !paymentMatches(expected, data)) {
+          return jsonResp({ error: 'Webhook payment does not match this order.' }, 400);
         }
         const lot = db.lots.find((l) => l.id === order.lotId);
         const channelText = data.channel
@@ -2750,6 +2774,7 @@ export class OctionHub extends DurableObject {
       order.provider = 'paystack';
       order.mode = payment.mode;
       order.reference = payment.reference;
+      recordOrderPayment(order, payment);
       order.paymentCurrency = payment.currency;
       this.saveState();
       return jsonResp({ order, payment });
@@ -2803,6 +2828,10 @@ export class OctionHub extends DurableObject {
         }
 
         const ref = body.reference || order.reference;
+        const expected = findOrderPayment(order, ref);
+        if (!expected) {
+          return jsonResp({ error: 'That payment reference does not belong to this order.' }, 400);
+        }
         if (this.env?.PAYSTACK_SECRET_KEY) {
           const vRes = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(ref)}`, {
             headers: { Authorization: `Bearer ${this.env.PAYSTACK_SECRET_KEY}` },
@@ -2810,6 +2839,9 @@ export class OctionHub extends DurableObject {
           const vData = await vRes.json();
           if (!vRes.ok || !vData?.status || vData.data?.status !== 'success') {
             return jsonResp({ error: 'Paystack payment not verified yet.' }, 400);
+          }
+          if (!paymentMatches(expected, vData.data)) {
+            return jsonResp({ error: 'Payment amount or currency does not match this order.' }, 400);
           }
         }
 

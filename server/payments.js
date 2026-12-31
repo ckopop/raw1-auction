@@ -342,5 +342,7 @@ export async function verifyPaystackTransaction(reference) {
     mode: 'live',
     reference: data.data?.reference || reference,
     status: data.data?.status,
+    amount: data.data?.amount,
+    currency: data.data?.currency,
   };
 }

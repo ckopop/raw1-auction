@@ -728,6 +728,32 @@ app.get('/api/orders', requireAuth, (req, res) => {
   res.json({ orders: myOrders, paymentConfig: getPaymentConfig() });
 });
 
+// ---- A payment only counts for the order it was started for ----
+function findOrderPayment(order, reference) {
+  const known = (order.payments || []).find((p) => p.reference === reference);
+  if (known) return known;
+  // Orders whose checkout started before payments were recorded
+  if (!order.payments && reference && reference === order.reference) {
+    const currency = order.paymentCurrency || 'NGN';
+    if (currency === 'NGN') return { reference, currency, amountMinor: order.totalNgn * 100 };
+    if (currency === 'USD') return { reference, currency, amountMinor: order.totalUsd * 100 };
+  }
+  return null;
+}
+
+function recordOrderPayment(order, { reference, currency, chargeAmount }) {
+  if (!order.payments) order.payments = [];
+  order.payments.push({ reference, currency, amountMinor: Math.round(chargeAmount * 100) });
+}
+
+function paymentMatches(expected, data) {
+  return (
+    data?.reference === expected.reference &&
+    String(data.currency || '').toUpperCase() === expected.currency &&
+    Number(data.amount) >= expected.amountMinor
+  );
+}
+
 function finalizeOrderPayment(db, { order, lot, provider = 'paystack', mode = 'live', reference, channel, verifiedVia = 'callback' }) {
   if (order.status === 'paid') {
     return { alreadyPaid: true, order, lot };
@@ -858,11 +884,9 @@ app.post('/api/webhooks/paystack', (req, res) => {
     return res.status(200).json({ received: true, matched: false });
   }
 
-  const currency = String(data.currency || 'NGN').toUpperCase();
-  const expectedMinor = currency === 'USD' ? order.totalUsd * 100 : order.totalNgn * 100;
-  const paidMinor = Number(data.amount || 0);
-  if (!Number.isFinite(paidMinor) || paidMinor + 100 < expectedMinor) {
-    return res.status(400).json({ error: 'Webhook amount is lower than order total.' });
+  const expected = findOrderPayment(order, ref);
+  if (!expected || !paymentMatches(expected, data)) {
+    return res.status(400).json({ error: 'Webhook payment does not match this order.' });
   }
 
   const lot = db.lots.find((l) => l.id === order.lotId);
@@ -972,6 +996,7 @@ app.post('/api/orders/checkout', requireAuth, async (req, res) => {
     order.provider = 'paystack';
     order.mode = payment.mode;
     order.reference = payment.reference;
+    recordOrderPayment(order, payment);
     order.paymentCurrency = payment.currency;
     saveDb();
 
@@ -1029,9 +1054,16 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
     }
 
     const ref = req.body?.reference || req.body?.sessionId || order.reference;
+    const expected = findOrderPayment(order, ref);
+    if (!expected) {
+      return res.status(400).json({ error: 'That payment reference does not belong to this order.' });
+    }
     const verification = await verifyPaystackTransaction(ref);
     if (!verification.verified) {
       return res.status(400).json({ error: 'Payment has not been completed yet.' });
+    }
+    if (verification.mode !== 'sandbox' && !paymentMatches(expected, verification)) {
+      return res.status(400).json({ error: 'Payment amount or currency does not match this order.' });
     }
 
     finalizeOrderPayment(db, {
