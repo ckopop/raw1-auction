@@ -70,7 +70,15 @@ app.use(
     },
   })
 );
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    },
+  })
+);
 if (fs.existsSync(PUBLIC_LOTS_DIR)) {
   app.use(express.static(PUBLIC_LOTS_DIR));
 }
@@ -111,17 +119,17 @@ function requireAdmin(req, res, next) {
 app.use(attachUser);
 
 // Configure multer for real image uploads during piece drop
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || '.png').toLowerCase() || '.png';
-    const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext) ? ext : '.png';
-    cb(null, `piece-${Date.now()}-${crypto.randomUUID().slice(0, 6)}${safeExt}`);
-  },
-});
+// Identify an upload by its contents; the client's file name and type are not trusted.
+function detectImageType(b) {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (b.length > 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return { ext: 'png', mime: 'image/png' };
+  const tag = (from) => String.fromCharCode(...b.slice(from, from + 4));
+  if (b.length > 12 && tag(0) === 'RIFF' && tag(8) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
 
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype && file.mimetype.startsWith('image/')) {
@@ -136,6 +144,11 @@ const upload = multer({
 const sseClients = new Set();
 
 function broadcast(eventName, payload) {
+  // Order records hold private details and this stream is public, so send only the id.
+  if (eventName === 'order_updated') {
+    eventName = 'orders_changed';
+    payload = { orderId: payload.order.id };
+  }
   const data = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const res of sseClients) {
     try {
@@ -1625,7 +1638,15 @@ app.post('/api/lots', requireAuth, upload.array('images', 5), (req, res) => {
   );
 
   const uploadedFiles = Array.isArray(req.files) ? req.files : [];
-  let images = uploadedFiles.map((f) => `/uploads/${f.filename}`);
+  const types = uploadedFiles.map((f) => detectImageType(f.buffer));
+  if (types.includes(null)) {
+    return res.status(400).json({ error: 'Photos must be JPEG, PNG or WebP images.' });
+  }
+  let images = uploadedFiles.map((f, i) => {
+    const filename = `piece-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${types[i].ext}`;
+    fs.writeFileSync(path.join(UPLOADS_DIR, filename), f.buffer);
+    return `/uploads/${filename}`;
+  });
   if (images.length === 0) {
     if (body.imageUrl && typeof body.imageUrl === 'string' && body.imageUrl.trim()) {
       images = [body.imageUrl.trim()];

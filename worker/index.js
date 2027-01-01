@@ -232,6 +232,15 @@ function paymentMatches(expected, data) {
   );
 }
 
+// Identify an upload by its contents; the client's file name and type are not trusted.
+function detectImageType(b) {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (b.length > 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return { ext: 'png', mime: 'image/png' };
+  const tag = (from) => String.fromCharCode(...b.slice(from, from + 4));
+  if (b.length > 12 && tag(0) === 'RIFF' && tag(8) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
+
 function sanitizeUser(user) {
   if (!user) return null;
   const { passwordHash, ...safe } = user;
@@ -1169,6 +1178,11 @@ export class OctionHub extends DurableObject {
   }
 
   broadcast(eventName, payload) {
+    // Order records hold private details and this stream is public, so send only the id.
+    if (eventName === 'order_updated') {
+      eventName = 'orders_changed';
+      payload = { orderId: payload.order.id };
+    }
     const chunk = new TextEncoder().encode(
       `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`
     );
@@ -1672,6 +1686,8 @@ export class OctionHub extends DurableObject {
           if (!headers.has('Content-Type')) headers.set('Content-Type', 'image/webp');
           headers.set('ETag', obj.httpEtag);
           headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+          headers.set('X-Content-Type-Options', 'nosniff');
+          headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
           return new Response(obj.body, { headers });
         }
       }
@@ -1682,6 +1698,8 @@ export class OctionHub extends DurableObject {
       return new Response(row.data, {
         headers: {
           'Content-Type': row.content_type,
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
           'Cache-Control': 'public, max-age=31536000, immutable',
         },
       });
@@ -2040,10 +2058,11 @@ export class OctionHub extends DurableObject {
             if (v.size > maxSize) {
               return jsonResp({ error: `Each uploaded photo must be ${Math.round(maxSize / (1024 * 1024))} MB or smaller.` }, 400);
             }
-            const ext = (v.name.split('.').pop() || 'webp').toLowerCase().replace(/[^a-z0-9]/g, '');
-            const id = `piece-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${ext || 'webp'}`;
             const bytes = new Uint8Array(await v.arrayBuffer());
-            const mime = v.type || 'image/webp';
+            const type = detectImageType(bytes);
+            if (!type) return jsonResp({ error: 'Photos must be JPEG, PNG or WebP images.' }, 400);
+            const id = `piece-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${type.ext}`;
+            const mime = type.mime;
             if (this.env?.UPLOADS_BUCKET) {
               await this.env.UPLOADS_BUCKET.put(id, bytes, {
                 httpMetadata: {

@@ -380,18 +380,8 @@ export function App() {
       }
     });
 
-    es.addEventListener('order_updated', (evt) => {
-      try {
-        const payload = JSON.parse((evt as MessageEvent).data) as { order: OrderRecord };
-        setOrders((prev) => {
-          const exists = prev.some((o) => o.id === payload.order.id);
-          return exists
-            ? prev.map((o) => (o.id === payload.order.id ? payload.order : o))
-            : [payload.order, ...prev];
-        });
-      } catch {
-        // ignore
-      }
+    es.addEventListener('orders_changed', () => {
+      if (user) refreshOrders(true);
     });
 
     es.addEventListener('floor_mode', (evt) => {
