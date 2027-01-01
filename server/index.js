@@ -579,7 +579,7 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(429).json({ error: 'Too many failed sign-ins. Try again in 15 minutes.' });
   }
   const user = db.users.find((u) => u.email === cleanEmail);
-  if (!user || !verifyPassword(cleanPassword, user.passwordHash)) {
+  if (!user || cleanPassword === 'octiondemo' || !verifyPassword(cleanPassword, user.passwordHash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
   loginFails.delete(loginKey);
@@ -996,6 +996,9 @@ app.post('/api/orders/checkout', requireAuth, async (req, res) => {
       });
     }
 
+    if (!process.env.PAYSTACK_SECRET_KEY && process.env.ALLOW_SANDBOX_PAYMENTS !== 'true') {
+      return res.status(503).json({ error: 'Payments are unavailable right now. Please try again later.' });
+    }
     const originUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
     const payment = await initPaystackCheckout({
       order,
@@ -1070,6 +1073,9 @@ app.post('/api/orders/:id/confirm', requireAuth, async (req, res) => {
     const expected = findOrderPayment(order, ref);
     if (!expected) {
       return res.status(400).json({ error: 'That payment reference does not belong to this order.' });
+    }
+    if (!process.env.PAYSTACK_SECRET_KEY && process.env.ALLOW_SANDBOX_PAYMENTS !== 'true') {
+      return res.status(503).json({ error: 'Payments are unavailable right now. Please try again later.' });
     }
     const verification = await verifyPaystackTransaction(ref);
     if (!verification.verified) {
@@ -1810,26 +1816,6 @@ app.post('/api/lots/:id/watch', requireAuth, (req, res) => {
   res.json({ lot: sanitizeLotForClient(lot, req.user.id) });
 });
 
-app.post('/api/lots/:id/simulate-bid', (req, res) => {
-  const db = getDb();
-  const lot = db.lots.find((l) => l.id === req.params.id);
-  if (!lot) return res.status(404).json({ error: 'Lot not found.' });
-  if (lot.status !== 'live') {
-    return res.status(400).json({ error: 'Cannot simulate bids on a closed lot.' });
-  }
-
-  const outcome = simulateRivalBidOnLot(lot);
-  if (!outcome) {
-    return res.status(400).json({ error: 'No rival bid could be placed right now.' });
-  }
-
-  res.json({
-    lot: sanitizeLotForClient(lot, req.user?.id || ''),
-    rival: outcome.rival,
-    extended: outcome.result.extended,
-  });
-});
-
 app.post('/api/lots/:id/chat', requireAuth, (req, res) => {
   const db = getDb();
   const lot = db.lots.find((l) => l.id === req.params.id);
@@ -1891,18 +1877,6 @@ app.post('/api/lots/:id/react', (req, res) => {
 app.get('/api/activity', (_req, res) => {
   const db = getDb();
   res.json({ activity: db.activity.slice(0, 30) });
-});
-
-app.post('/api/floor-mode', requireAuth, requireAdmin, (req, res) => {
-  liveFloorEnabled = Boolean(req.body?.enabled);
-  if (liveFloorEnabled) {
-    scheduleLiveFloorTick();
-  } else if (liveFloorTimer) {
-    clearTimeout(liveFloorTimer);
-    liveFloorTimer = null;
-  }
-  broadcast('floor_mode', { liveFloorEnabled });
-  res.json({ liveFloorEnabled });
 });
 
 // ---- Marketing Drop Alerts & Support Inbox (Local Express parity with Cloudflare Worker) ----

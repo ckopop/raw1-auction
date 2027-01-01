@@ -27,7 +27,7 @@ export function sanitizeLotForClient(lot, collectorId = '') {
     lot.reservePrice == null ||
     (lot.bids.length > 0 && lot.currentBid >= lot.reservePrice);
   const myProxy = collectorId && lot.proxyBids ? lot.proxyBids[collectorId] : null;
-  const { proxyBids, ...rest } = lot;
+  const { proxyBids, reservePrice, ...rest } = lot;
 
   return {
     ...rest,

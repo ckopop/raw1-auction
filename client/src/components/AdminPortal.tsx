@@ -1916,10 +1916,6 @@ export function AdminPortal({
                 <div className="admin-panel-card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div className="metric-label">FLOOR CONTROLS & TESTING</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                    <button type="button" className="btn-secondary" onClick={onToggleLiveFloor}>
-                      <Radio size={14} />
-                      <span>Demo Auto-Bids: {liveFloorEnabled ? 'ON' : 'OFF'}</span>
-                    </button>
                     <button type="button" className="btn-secondary" style={{ color: 'var(--live)' }} onClick={onResetDemo}>
                       <RotateCcw size={14} />
                       <span>Reset Demo Floor Catalogue</span>

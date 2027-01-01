@@ -140,28 +140,21 @@ export function sanitizeUser(user) {
   return safe;
 }
 
+// A new database gets an admin only if both private settings are present.
 export function createSeedUsers() {
-  const now = Date.now();
+  const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.ADMIN_PASSWORD || '').trim();
+  if (!email || password.length < 12) return [];
   return [
     {
-      id: 'collector-you',
-      email: 'okeke@oction.club',
-      passwordHash: hashPassword('octiondemo'),
-      name: '@okeke.raw',
+      id: 'platform-admin',
+      email,
+      passwordHash: hashPassword(password),
+      name: '@admin',
       paddle: '#408',
-      city: 'East London',
-      role: 'admin',
-      createdAt: now - 7 * 86400 * 1000,
-    },
-    {
-      id: 'collector-alt',
-      email: 'zara@oction.club',
-      passwordHash: hashPassword('octiondemo'),
-      name: '@zara.lagos',
-      paddle: '#719',
       city: 'Lagos',
-      role: 'creator',
-      createdAt: now - 5 * 86400 * 1000,
+      role: 'admin',
+      createdAt: Date.now(),
     },
   ];
 }

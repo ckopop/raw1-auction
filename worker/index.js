@@ -282,7 +282,7 @@ function sanitizeLotForClient(lot, collectorId = '') {
     lot.reservePrice == null ||
     (lot.bids.length > 0 && lot.currentBid >= lot.reservePrice);
   const myProxy = collectorId && lot.proxyBids ? lot.proxyBids[collectorId] : null;
-  const { proxyBids, ...rest } = lot;
+  const { proxyBids, reservePrice, ...rest } = lot;
 
   return {
     ...rest,
@@ -1090,35 +1090,28 @@ export class OctionHub extends DurableObject {
       return;
     }
 
-    const demoPass = await hashPassword('octiondemo');
-    const now = Date.now();
+    // A new database gets an admin only if both private settings are present.
+    const adminEmail = String(this.env?.ADMIN_EMAIL || '').trim().toLowerCase();
+    const adminPassword = String(this.env?.ADMIN_PASSWORD || '').trim();
+    const users = [];
+    if (adminEmail && adminPassword.length >= 12) {
+      users.push({
+        id: 'platform-admin',
+        email: adminEmail,
+        passwordHash: await hashPassword(adminPassword),
+        name: '@admin',
+        paddle: '#408',
+        city: 'Lagos',
+        role: 'admin',
+        createdAt: Date.now(),
+      });
+    }
     const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
     this.stateCache = {
       ...createSeedCatalogue(),
       sessionSecret: secret,
       orders: [],
-      users: [
-        {
-          id: 'collector-you',
-          email: 'okeke@oction.club',
-          passwordHash: demoPass,
-          name: '@okeke.raw',
-          paddle: '#408',
-          city: 'East London',
-          role: 'admin',
-          createdAt: now - 7 * 86400 * 1000,
-        },
-        {
-          id: 'collector-alt',
-          email: 'zara@oction.club',
-          passwordHash: demoPass,
-          name: '@zara.lagos',
-          paddle: '#719',
-          city: 'Lagos',
-          role: 'creator',
-          createdAt: now - 5 * 86400 * 1000,
-        },
-      ],
+      users,
     };
     this.saveState();
     await this.scheduleNextAlarm();
@@ -1807,7 +1800,7 @@ export class OctionHub extends DurableObject {
         return jsonResp({ error: 'Too many failed sign-ins. Try again in 15 minutes.' }, 429);
       }
       const found = db.users.find((u) => u.email === cleanEmail);
-      if (!found || !(await verifyPassword(cleanPassword, found.passwordHash))) {
+      if (!found || cleanPassword === 'octiondemo' || !(await verifyPassword(cleanPassword, found.passwordHash))) {
         return jsonResp({ error: 'Invalid email or password.' }, 401);
       }
       loginFails.delete(loginKey);
@@ -1960,15 +1953,6 @@ export class OctionHub extends DurableObject {
 
     if (method === 'GET' && pathname === '/api/activity') {
       return jsonResp({ activity: db.activity.slice(0, 30) });
-    }
-
-    if (method === 'POST' && pathname === '/api/floor-mode') {
-      if (!user || user.role !== 'admin') return jsonResp({ error: 'Admin access required.' }, 403);
-      const body = await request.json().catch(() => ({}));
-      this.liveFloorEnabled = Boolean(body.enabled);
-      await this.scheduleNextAlarm();
-      this.broadcast('floor_mode', { liveFloorEnabled: this.liveFloorEnabled });
-      return jsonResp({ liveFloorEnabled: this.liveFloorEnabled });
     }
 
     if (method === 'POST' && pathname === '/api/reset-demo') {
@@ -2256,17 +2240,6 @@ export class OctionHub extends DurableObject {
         else lot.watchers.push(user.id);
         this.saveState();
         return jsonResp({ lot: sanitizeLotForClient(lot, user.id) });
-      }
-
-      if (method === 'POST' && action === 'simulate-bid') {
-        if (lot.status !== 'live') return jsonResp({ error: 'Cannot simulate bids on a closed lot.' }, 400);
-        const outcome = this.simulateRivalBidOnLot(lot);
-        if (!outcome) return jsonResp({ error: 'No rival bid could be placed right now.' }, 400);
-        return jsonResp({
-          lot: sanitizeLotForClient(lot, user?.id || ''),
-          rival: outcome.rival,
-          extended: outcome.result.extended,
-        });
       }
 
       if (method === 'POST' && action === 'chat') {
@@ -2717,6 +2690,9 @@ export class OctionHub extends DurableObject {
 
       // Rail 1 & 2: Paystack Naira (Primary) or Foreign Currency (USD / GBP / EUR)
       const secretKey = this.env?.PAYSTACK_SECRET_KEY;
+      if (!secretKey && this.env?.ALLOW_SANDBOX_PAYMENTS !== 'true') {
+        return jsonResp({ error: 'Payments are unavailable right now. Please try again later.' }, 503);
+      }
       const requestedCurrency = ['NGN', 'USD', 'GBP', 'EUR'].includes(String(body.currency || 'NGN').toUpperCase())
         ? String(body.currency || 'NGN').toUpperCase()
         : 'NGN';
@@ -2850,6 +2826,9 @@ export class OctionHub extends DurableObject {
         const expected = findOrderPayment(order, ref);
         if (!expected) {
           return jsonResp({ error: 'That payment reference does not belong to this order.' }, 400);
+        }
+        if (!this.env?.PAYSTACK_SECRET_KEY && this.env?.ALLOW_SANDBOX_PAYMENTS !== 'true') {
+          return jsonResp({ error: 'Payments are unavailable right now. Please try again later.' }, 503);
         }
         if (this.env?.PAYSTACK_SECRET_KEY) {
           const vRes = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(ref)}`, {
